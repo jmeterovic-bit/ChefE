@@ -1,0 +1,584 @@
+// ChefE: recetario trilingüe (FR/ES/EN) con sincronización desde Google Drive.
+import { UI, UNITS, LANGS } from './i18n.js';
+import { recipesDb, meta, cachedImage, storeImage, prefs } from './store.js';
+import * as drive from './drive.js';
+
+const VERSION = '1.0.0';
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const norm = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const LOCALE = { es: 'es', fr: 'fr-FR', en: 'en-GB' };
+
+const guessLang = () => { const l = (navigator.language || 'es').slice(0, 2); return LANGS.includes(l) ? l : 'es'; };
+const S = {
+  lang: prefs.get('lang', guessLang()),
+  theme: prefs.get('theme', 'auto'),
+  scale: prefs.get('scale', 1),
+  wake: prefs.get('wake', true),
+  showSample: prefs.get('showSample', true),
+  clientId: prefs.get('clientId', ''),
+  recipes: [], sample: null, images: {},
+  q: '', tag: null, servings: {}, done: {}, used: {}, cur: {}, tab: 'steps',
+  timers: [], syncing: false,
+};
+
+// Texto en el idioma elegido, con respaldo en los otros.
+const tr = (o, lang = S.lang) => o == null ? '' : typeof o !== 'object' ? String(o) : (o[lang] || o.es || o.en || o.fr || Object.values(o)[0] || '');
+const tagKey = t => typeof t === 'object' ? (t.es || t.en || t.fr || '') : String(t);
+const ui = k => UI[S.lang][k] ?? UI.es[k] ?? k;
+
+/* ---------- arranque ---------- */
+applyLook();
+renderLangs();
+init();
+
+async function init() {
+  try {
+    const r = await fetch('samples/tarte-tatin.json');
+    S.sample = Object.assign(await r.json(), { _src: 'sample' });
+  } catch { /* sin ejemplo */ }
+  S.images = (await meta.get('images').catch(() => null)) || {};
+  await loadRecipes();
+  route();
+  window.addEventListener('hashchange', route);
+  if (prefs.get('driveLinked', false) && drive.tokenValid() && navigator.onLine) sync(false);
+  markSync();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
+async function loadRecipes() {
+  let list = [];
+  try { list = await recipesDb.all(); } catch {}
+  if (S.sample && S.showSample && !list.some(r => r.id === S.sample.id)) list.push(S.sample);
+  list.sort((a, b) => tr(a.title).localeCompare(tr(b.title), S.lang));
+  S.recipes = list;
+}
+const findRecipe = id => S.recipes.find(r => r.id === id) || (S.sample?.id === id ? S.sample : null);
+
+/* ---------- apariencia e idioma ---------- */
+function applyLook() {
+  const root = document.documentElement;
+  if (S.theme === 'auto') delete root.dataset.theme; else root.dataset.theme = S.theme;
+  root.style.fontSize = (S.scale * 100) + '%';
+  root.lang = S.lang;
+  $('meta[name=theme-color]').content = S.theme === 'eink' ? '#ffffff' : '#D63A2F';
+}
+function renderLangs() {
+  $('#langs').innerHTML = LANGS.map(l => `<button type="button" data-lang="${l}" aria-pressed="${l === S.lang}">${l.toUpperCase()}</button>`).join('');
+  $('#syncBtn').setAttribute('aria-label', ui('sync'));
+  $('#settingsBtn').setAttribute('aria-label', ui('settings'));
+  $('#installBtn').textContent = ui('install');
+}
+$('#langs').addEventListener('click', e => {
+  const b = e.target.closest('[data-lang]'); if (!b) return;
+  S.lang = b.dataset.lang; prefs.set('lang', S.lang);
+  applyLook(); renderLangs(); hideTip(); route(true);
+});
+
+/* ---------- rutas ---------- */
+let lastView = '';
+function route(keepScroll) {
+  const h = decodeURIComponent(location.hash.slice(1));
+  const y = window.scrollY;
+  releaseWake();
+  if (h === 'settings') renderSettings();
+  else if (h.startsWith('r/')) renderRecipe(h.slice(2));
+  else renderLibrary();
+  if (keepScroll === true && lastView === h) window.scrollTo(0, y);
+  else if (lastView !== h) window.scrollTo(0, 0);
+  lastView = h;
+}
+
+/* ---------- biblioteca ---------- */
+function searchable(r) {
+  if (!r._idx) {
+    const parts = [r.title, r.summary, ...(r.tags || [])];
+    for (const g of r.ingredients || []) for (const it of g.items || []) parts.push(it.name);
+    r._idx = norm(parts.map(p => typeof p === 'object' ? Object.values(p || {}).join(' ') : p).join(' '));
+  }
+  return r._idx;
+}
+function fmtTime(m) {
+  if (!m) return '';
+  const h = Math.floor(m / 60), mm = m % 60;
+  return h ? `${h} ${ui('h')}${mm ? ' ' + mm : ''}` : `${mm} ${ui('min')}`;
+}
+function renderLibrary() {
+  document.title = 'ChefE';
+  const tagMap = new Map();
+  for (const r of S.recipes) for (const t of r.tags || []) tagMap.set(tagKey(t), tr(t));
+  const tags = [...tagMap].sort((a, b) => a[1].localeCompare(b[1], S.lang));
+  $('#view').innerHTML = `<div class="wrap">
+    <div class="lib-head"><h1>${esc(ui('library'))}</h1><span class="count" id="count"></span></div>
+    <input class="search" id="q" type="search" placeholder="${esc(ui('search'))}" value="${esc(S.q)}" autocomplete="off">
+    ${tags.length ? `<div class="chips" id="tags"><button class="chip" data-tag="" aria-pressed="${!S.tag}">${esc(ui('all'))}</button>${tags.map(([k, l]) => `<button class="chip" data-tag="${esc(k)}" aria-pressed="${S.tag === k}">${esc(l)}</button>`).join('')}</div>` : '<div style="height:16px"></div>'}
+    <div class="grid" id="grid"></div></div>`;
+  drawGrid();
+  $('#q').addEventListener('input', e => { S.q = e.target.value; drawGrid(); });
+  $('#tags')?.addEventListener('click', e => {
+    const b = e.target.closest('[data-tag]'); if (!b) return;
+    S.tag = b.dataset.tag || null;
+    for (const c of $('#tags').children) c.setAttribute('aria-pressed', String((c.dataset.tag || null) === S.tag));
+    drawGrid();
+  });
+}
+function drawGrid() {
+  const q = norm(S.q).trim().split(/\s+/).filter(Boolean);
+  const list = S.recipes.filter(r => (!S.tag || (r.tags || []).some(t => tagKey(t) === S.tag)) && q.every(w => searchable(r).includes(w)));
+  $('#count').textContent = `${list.length} ${ui(list.length === 1 ? 'recipe' : 'recipes')}`;
+  const grid = $('#grid');
+  if (!S.recipes.length) { grid.outerHTML = `<p class="empty" id="grid">${esc(ui('empty'))}</p>`; return; }
+  if (!list.length) { grid.innerHTML = `<p class="empty">${esc(ui('noMatch'))}</p>`; return; }
+  grid.innerHTML = list.map(r => `<a class="card" href="#r/${encodeURIComponent(r.id)}">
+    <div class="cov">${r.cover ? `<img class="pic" data-ref="${esc(r.cover)}" data-rid="${esc(r.id)}" alt="">` : `<span class="ph">${esc(tr(r.title).slice(0, 1))}</span>`}</div>
+    <div class="txt"><h2>${esc(tr(r.title))}</h2><p>${esc(tr(r.summary))}</p>
+    <div class="meta">${r.time?.total ? `<span>${esc(fmtTime(r.time.total))}</span>` : ''}${r.servings ? `<span>${r.servings} ${esc(ui('servings'))}</span>` : ''}
+    ${r._src === 'sample' ? `<span class="badge">${esc(ui('sample'))}</span>` : r._src === 'local' ? `<span class="badge">${esc(ui('local'))}</span>` : ''}</div></div></a>`).join('');
+  hydrateImages(grid);
+}
+
+/* ---------- imágenes ---------- */
+const blobUrls = new Map();
+async function imageUrl(r, ref) {
+  if (/^(https?:|data:|blob:)/i.test(ref)) return ref;
+  if (r._src === 'sample') return 'samples/img/' + ref;
+  const id = S.images[ref] || S.images['imagenes/' + ref];
+  if (!id) return null;
+  if (blobUrls.has(id)) return blobUrls.get(id);
+  let blob = await cachedImage(id);
+  if (!blob && drive.tokenValid()) {
+    try { blob = await drive.download(id); await storeImage(id, blob); } catch {}
+  }
+  if (!blob) return null;
+  const u = URL.createObjectURL(blob); blobUrls.set(id, u); return u;
+}
+function hydrateImages(root) {
+  for (const img of root.querySelectorAll('img[data-ref]')) {
+    const r = findRecipe(img.dataset.rid); if (!r) continue;
+    imageUrl(r, img.dataset.ref).then(u => { if (u) img.src = u; else img.closest('figure,.cov')?.classList.add('noimg'); });
+  }
+}
+
+/* ---------- cantidades ---------- */
+const FRACS = [[0, ''], [1 / 8, '⅛'], [1 / 4, '¼'], [1 / 3, '⅓'], [1 / 2, '½'], [2 / 3, '⅔'], [3 / 4, '¾'], [1, '']];
+const METRIC = ['g', 'kg', 'mg', 'ml', 'cl', 'dl', 'l', 'oz', 'lb'];
+function fmtNum(v, unit) {
+  const loc = LOCALE[S.lang];
+  if (METRIC.includes(unit)) {
+    if (unit === 'g' || unit === 'ml') v = v >= 100 ? Math.round(v / 5) * 5 : v >= 10 ? Math.round(v) : Math.round(v * 10) / 10;
+    else v = Math.round(v * 100) / 100;
+    return v.toLocaleString(loc);
+  }
+  const whole = Math.floor(v + 1e-9), rem = v - whole;
+  let best = FRACS[0], bd = 1;
+  for (const f of FRACS) { const d = Math.abs(rem - f[0]); if (d < bd) { bd = d; best = f; } }
+  if (bd > 0.06) return (Math.round(v * 10) / 10).toLocaleString(loc);
+  const w = best[0] === 1 ? whole + 1 : whole;
+  return best[1] ? (w ? `${w} ${best[1]}` : best[1]) : String(w);
+}
+function qtyText(it, f) {
+  if (it.unit === 'to_taste') return unitText(it.unit, 1);
+  if (it.qty == null) return '';
+  const q = Array.isArray(it.qty) ? it.qty : [it.qty];
+  const n = q.map(v => fmtNum(v * f, it.unit)).join('–');
+  const max = q[q.length - 1] * f;
+  return it.unit ? `${n} ${unitText(it.unit, max)}` : n;
+}
+function unitText(u, n) {
+  if (u && typeof u === 'object') return tr(u);
+  const e = UNITS[u]; if (!e) return u || '';
+  return (e[S.lang] || e.es)[n > 1 ? 1 : 0];
+}
+
+/* ---------- receta ---------- */
+const tips = new Map();
+let tipSeq = 0;
+function tipFor(obj) { if (!obj || typeof obj !== 'object') return ''; const k = 't' + (++tipSeq); tips.set(k, obj); return ` data-tip="${k}"`; }
+const ICON_FLAG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2 1 21h22L12 2zm1 15h-2v2h2v-2zm0-7h-2v5h2v-5z"/></svg>';
+const ICON_PLAY = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
+const ICON_TIMER = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/></svg>';
+const fmtClock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+function renderRecipe(id) {
+  const r = findRecipe(id);
+  if (!r) { renderLibrary(); return; }
+  tips.clear();
+  document.title = `${tr(r.title)} · ChefE`;
+  const base = r.servings || 0;
+  const sv = S.servings[r.id] ?? base;
+  const f = base ? sv / base : 1;
+  const done = S.done[r.id] ||= new Set();
+  const used = S.used[r.id] ||= new Set();
+  const cur = S.cur[r.id] ?? -1;
+  const byId = {};
+  (r.ingredients || []).forEach(g => (g.items || []).forEach(it => { if (it.id) byId[it.id] = it; }));
+  const diff = { easy: ui('easy'), medium: ui('medium'), hard: ui('hard') }[r.difficulty];
+  const t = r.time || {};
+  const video = r.video?.url || (typeof r.video === 'string' ? r.video : '');
+
+  const ingHtml = (r.ingredients || []).map((g, gi) => `
+    ${g.group ? `<h3 class="grp"${tipFor(g.group)}>${esc(tr(g.group))}</h3>` : ''}
+    <ul>${(g.items || []).map((it, ii) => {
+      const key = `${gi}.${ii}`;
+      return `<li class="it${used.has(key) ? ' done' : ''}" data-k="${key}" data-iid="${esc(it.id || '')}" tabindex="0"${tipFor(it.name)}>
+        <span class="q">${esc(qtyText(it, f))}</span><span class="n">${esc(tr(it.name))}${it.optional ? ` <span class="opt">(${esc(ui('optional'))})</span>` : ''}</span>
+        ${it.note ? `<span class="note">${esc(tr(it.note))}</span>` : ''}</li>`;
+    }).join('')}</ul>`).join('');
+
+  const stepsHtml = (r.steps || []).map((s, i) => {
+    const uses = (s.ingredients || []).map(k => byId[k]).filter(Boolean);
+    return `<li class="step${s.critical ? ' crit' : ''}${i === cur ? ' cur' : ''}${done.has(i) ? ' done' : ''}" data-i="${i}">
+      <div class="num">${i + 1}</div>
+      <div class="body">
+        ${s.critical ? `<div class="flag">${ICON_FLAG}${esc(ui('critical'))}</div>` : ''}
+        ${s.title ? `<h3 style="font-size:20px;margin-bottom:4px">${esc(tr(s.title))}</h3>` : ''}
+        <p>${esc(tr(s.text))}</p>
+        ${uses.length ? `<div class="uses">${uses.map(it => `<span class="use" data-iid="${esc(it.id)}"${tipFor(it.name)}>${esc(qtyText(it, f) ? qtyText(it, f) + ' · ' : '')}${esc(tr(it.name))}</span>`).join('')}</div>` : ''}
+        ${s.image ? `<figure><img class="pic" data-ref="${esc(s.image)}" data-rid="${esc(r.id)}" alt="${esc(tr(s.imageCaption) || ui('step') + ' ' + (i + 1))}" loading="lazy">${s.imageCaption ? `<figcaption>${esc(tr(s.imageCaption))}</figcaption>` : ''}</figure>` : ''}
+        ${s.timer || (video && s.videoTime != null) ? `<div class="s-act">
+          ${s.timer ? `<button class="mini" data-timer="${i}">${ICON_TIMER}${esc(fmtTime(s.timer))}</button>` : ''}
+          ${video && s.videoTime != null ? `<button class="mini" data-vt="${Number(s.videoTime) || 0}" title="${esc(ui('jumpVideo'))}">${ICON_PLAY}${fmtClock(Number(s.videoTime) || 0)}</button>` : ''}
+        </div>` : ''}
+      </div></li>`;
+  }).join('');
+
+  const src = r.source || {};
+  $('#view').innerHTML = `
+    <div class="r-head">
+      <a class="back" href="#">← ${esc(ui('library'))}</a>
+      <h1${tipFor(r.title)}>${esc(tr(r.title))}</h1>
+      ${r.summary ? `<p class="sum">${esc(tr(r.summary))}</p>` : ''}
+      <div class="facts">
+        ${base ? `<span class="stepper"><button data-sv="-1" aria-label="−">−</button><span>${sv} ${esc(ui('servings'))}</span><button data-sv="1" aria-label="+">+</button></span>` : ''}
+        ${t.prep ? `<span class="fact">${esc(ui('prep'))} <b>${esc(fmtTime(t.prep))}</b></span>` : ''}
+        ${t.cook ? `<span class="fact">${esc(ui('cook'))} <b>${esc(fmtTime(t.cook))}</b></span>` : ''}
+        ${t.total ? `<span class="fact">${esc(ui('total'))} <b>${esc(fmtTime(t.total))}</b></span>` : ''}
+        ${diff ? `<span class="badge">${esc(diff)}</span>` : ''}
+        ${video ? `<button class="btn red" id="watch">${ICON_PLAY}${esc(ui('watch'))}</button>` : ''}
+        ${src.url ? `<a class="btn ghost" href="${esc(safeUrl(src.url))}" target="_blank" rel="noopener">${esc(ui('source'))}${src.author ? ': ' + esc(src.author) : ''}</a>` : ''}
+        ${r._src === 'local' ? `<button class="btn ghost" id="rm">${esc(ui('remove'))}</button>` : ''}
+      </div>
+    </div>
+    <div class="tabs"><button data-tab="ing" aria-pressed="${S.tab === 'ing'}">${esc(ui('ingredients'))}</button><button data-tab="steps" aria-pressed="${S.tab === 'steps'}">${esc(ui('steps'))}</button></div>
+    <div class="layout" data-show="${S.tab}">
+      <aside class="ing" aria-label="${esc(ui('ingredients'))}">
+        <h2>${esc(ui('ingredients'))}</h2>
+        <p class="hint">${esc(ui('holdHint'))}</p>
+        ${r.equipment ? `<p class="equip">${esc(tr(r.equipment))}</p>` : ''}
+        ${ingHtml}
+      </aside>
+      <article class="steps">
+        <h2 style="margin-bottom:10px">${esc(ui('steps'))}</h2>
+        <ol>${stepsHtml}</ol>
+        ${r.notes ? `<div class="notes"><strong>${esc(ui('notes'))}</strong><p>${esc(tr(r.notes))}</p></div>` : ''}
+        ${(r.tags || []).length ? `<div class="tagrow">${r.tags.map(x => `<span class="badge">${esc(tr(x))}</span>`).join('')}</div>` : ''}
+      </article>
+    </div>`;
+  hydrateImages($('#view'));
+  if (S.wake) requestWake();
+
+  const view = $('#view');
+  view.querySelector('.facts').addEventListener('click', e => {
+    const b = e.target.closest('[data-sv]');
+    if (b) { S.servings[r.id] = Math.max(1, sv + Number(b.dataset.sv)); route(true); }
+  });
+  $('#watch')?.addEventListener('click', () => openPip(video, tr(r.title), r.video?.start || 0));
+  $('#rm')?.addEventListener('click', async () => { await recipesDb.del(r.id); await loadRecipes(); location.hash = ''; });
+  view.querySelector('.tabs').addEventListener('click', e => {
+    const b = e.target.closest('[data-tab]'); if (!b) return;
+    S.tab = b.dataset.tab; view.querySelector('.layout').dataset.show = S.tab;
+    for (const x of view.querySelectorAll('.tabs button')) x.setAttribute('aria-pressed', String(x.dataset.tab === S.tab));
+  });
+  view.querySelector('.ing').addEventListener('click', e => {
+    const li = e.target.closest('.it'); if (!li) return;
+    const k = li.dataset.k;
+    used.has(k) ? used.delete(k) : used.add(k);
+    li.classList.toggle('done', used.has(k));
+  });
+  view.querySelector('.ing').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.it')) { e.preventDefault(); e.target.click(); } });
+  view.querySelector('.steps ol').addEventListener('click', e => {
+    const tb = e.target.closest('[data-timer]');
+    if (tb) { const s = r.steps[+tb.dataset.timer]; startTimer(`${tr(r.title)} · ${ui('step')} ${+tb.dataset.timer + 1}`, s.timer * 60); return; }
+    const vb = e.target.closest('[data-vt]');
+    if (vb) { openPip(video, tr(r.title), +vb.dataset.vt); return; }
+    const li = e.target.closest('.step'); if (!li) return;
+    const i = +li.dataset.i;
+    if (S.cur[r.id] === i) { done.add(i); S.cur[r.id] = i + 1 < r.steps.length ? i + 1 : -1; }
+    else { S.cur[r.id] = i; }
+    for (const x of view.querySelectorAll('.step')) {
+      const xi = +x.dataset.i;
+      x.classList.toggle('cur', xi === S.cur[r.id]);
+      x.classList.toggle('done', done.has(xi));
+    }
+    lightUses(r, S.cur[r.id]);
+  });
+  lightUses(r, cur);
+}
+// Resalta en la columna los ingredientes que usa el paso actual.
+function lightUses(r, i) {
+  const ids = new Set(i >= 0 ? (r.steps[i]?.ingredients || []) : []);
+  for (const li of document.querySelectorAll('.it')) li.classList.toggle('lit', ids.has(li.dataset.iid));
+}
+const safeUrl = u => /^https?:\/\//i.test(u) ? u : '#';
+
+/* ---------- ventana con los otros idiomas ---------- */
+const pop = $('#pop');
+let pressTimer = null, pressStart = null, swallowClick = false, tipEl = null;
+function showTip(el) {
+  const o = tips.get(el.dataset.tip); if (!o) return;
+  const rows = LANGS.filter(l => l !== S.lang && o[l]).map(l => `<div><span class="l">${l.toUpperCase()}</span><span>${esc(o[l])}</span></div>`);
+  if (!rows.length) return;
+  pop.innerHTML = rows.join('');
+  pop.hidden = false; tipEl = el;
+  const b = el.getBoundingClientRect(), p = pop.getBoundingClientRect();
+  let top = b.top - p.height - 8;
+  if (top < 66) top = b.bottom + 8;
+  const left = Math.min(Math.max(8, b.left + 12), innerWidth - p.width - 8);
+  pop.style.top = top + 'px'; pop.style.left = left + 'px';
+}
+function hideTip() { pop.hidden = true; tipEl = null; }
+const hoverLike = e => e.pointerType === 'mouse' || (e.pointerType === 'pen' && e.buttons === 0);
+document.addEventListener('pointerover', e => { if (!hoverLike(e)) return; const el = e.target.closest('[data-tip]'); if (el && el !== tipEl) showTip(el); });
+document.addEventListener('pointerout', e => { if (!hoverLike(e)) return; const el = e.target.closest('[data-tip]'); if (el && !el.contains(e.relatedTarget)) hideTip(); });
+document.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse') return;
+  const el = e.target.closest('[data-tip]');
+  if (tipEl && el !== tipEl) hideTip();
+  if (!el) return;
+  pressStart = [e.clientX, e.clientY];
+  clearTimeout(pressTimer);
+  pressTimer = setTimeout(() => { showTip(el); swallowClick = true; navigator.vibrate?.(12); }, 420);
+});
+document.addEventListener('pointermove', e => { if (pressStart && Math.hypot(e.clientX - pressStart[0], e.clientY - pressStart[1]) > 10) { clearTimeout(pressTimer); pressStart = null; } });
+for (const ev of ['pointerup', 'pointercancel']) document.addEventListener(ev, () => { clearTimeout(pressTimer); pressStart = null; });
+document.addEventListener('click', e => { if (swallowClick) { swallowClick = false; e.preventDefault(); e.stopPropagation(); } }, true);
+document.addEventListener('contextmenu', e => { if (e.target.closest('[data-tip]')) e.preventDefault(); });
+document.addEventListener('focusin', e => { const el = e.target.closest?.('[data-tip]'); if (el && el.matches(':focus-visible')) showTip(el); });
+document.addEventListener('focusout', () => hideTip());
+window.addEventListener('scroll', () => { if (tipEl) hideTip(); }, { passive: true, capture: true });
+
+/* ---------- video en ventana flotante ---------- */
+function embedFor(url, start = 0) {
+  let u; try { u = new URL(url); } catch { return null; }
+  const host = u.hostname.replace(/^(www|m)\./, '');
+  const t = start || parseT(u.searchParams.get('t') || u.searchParams.get('start'));
+  let m;
+  if ((m = url.match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/|live\/)|youtu\.be\/)([\w-]{11})/))) {
+    return { src: `https://www.youtube-nocookie.com/embed/${m[1]}?autoplay=1&playsinline=1&rel=0&modestbranding=1${t ? '&start=' + t : ''}`, tall: /shorts\//.test(url) };
+  }
+  if (host.endsWith('vimeo.com') && (m = u.pathname.match(/(\d{6,})/))) return { src: `https://player.vimeo.com/video/${m[1]}?autoplay=1${t ? '#t=' + t + 's' : ''}` };
+  if ((m = url.match(/(?:dailymotion\.com\/video|dai\.ly)\/([a-z0-9]+)/i))) return { src: `https://www.dailymotion.com/embed/video/${m[1]}?autoplay=1${t ? '&start=' + t : ''}` };
+  if (host.endsWith('tiktok.com') && (m = u.pathname.match(/video\/(\d+)/))) return { src: `https://www.tiktok.com/embed/v2/${m[1]}`, tall: true };
+  if (host.endsWith('instagram.com') && (m = u.pathname.match(/\/(p|reel|tv)\/([\w-]+)/))) return { src: `https://www.instagram.com/${m[1]}/${m[2]}/embed`, tall: true };
+  if (host.endsWith('facebook.com') || host === 'fb.watch') return { src: `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(url)}&show_text=false&autoplay=true` };
+  if (/\.(mp4|webm|ogg|mov)(\?|$)/i.test(u.pathname)) return { video: url, t };
+  return null;
+}
+function parseT(v) {
+  if (!v) return 0;
+  if (/^\d+$/.test(v)) return +v;
+  const m = v.match(/(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?/);
+  return m ? (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0) : 0;
+}
+const pipEl = $('#pip'), pipBody = $('#pipBody');
+function openPip(url, title, start = 0) {
+  const e = embedFor(url, start);
+  $('#pipTitle').textContent = title || ui('pip');
+  $('#pipExt').href = safeUrl(url);
+  pipBody.classList.toggle('tall', !!e?.tall);
+  if (e?.src) pipBody.innerHTML = `<iframe src="${esc(e.src)}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
+  else if (e?.video) {
+    pipBody.innerHTML = `<video src="${esc(e.video)}" controls autoplay playsinline></video>`;
+    const v = pipBody.querySelector('video'); v.addEventListener('loadedmetadata', () => { if (e.t) v.currentTime = e.t; }, { once: true });
+  } else pipBody.innerHTML = `<div class="nope">${esc(ui('unsupportedVideo'))}<br><a href="${esc(safeUrl(url))}" target="_blank" rel="noopener">${esc(url)}</a></div>`;
+  pipEl.className = 'pip ' + prefs.get('pipSize', 'm');
+  pipEl.hidden = false;
+  placePip(prefs.get('pipPos', null));
+}
+function placePip(pos) {
+  if (!pos) { pipEl.style.left = pipEl.style.top = ''; pipEl.style.right = '16px'; return; }
+  const w = pipEl.offsetWidth, h = pipEl.offsetHeight;
+  const x = Math.min(Math.max(0, pos.x * innerWidth), innerWidth - w);
+  const y = Math.min(Math.max(60, pos.y * innerHeight), innerHeight - h);
+  Object.assign(pipEl.style, { left: x + 'px', top: y + 'px', right: 'auto', bottom: 'auto' });
+}
+$('#pipClose').addEventListener('click', () => { pipBody.innerHTML = ''; pipEl.hidden = true; });
+$('#pipSize').addEventListener('click', () => {
+  const order = ['s', 'm', 'l'];
+  const next = order[(order.indexOf(prefs.get('pipSize', 'm')) + 1) % 3];
+  prefs.set('pipSize', next); pipEl.classList.remove('s', 'm', 'l'); pipEl.classList.add(next);
+  placePip(prefs.get('pipPos', null));
+});
+{
+  const bar = $('#pipBar'); let d = null;
+  bar.addEventListener('pointerdown', e => {
+    if (e.target.closest('.pip-btn')) return;
+    const r = pipEl.getBoundingClientRect();
+    d = { dx: e.clientX - r.left, dy: e.clientY - r.top }; bar.setPointerCapture(e.pointerId); pipEl.classList.add('drag');
+  });
+  bar.addEventListener('pointermove', e => {
+    if (!d) return;
+    const x = e.clientX - d.dx, y = e.clientY - d.dy;
+    placePip({ x: x / innerWidth, y: y / innerHeight });
+  });
+  const end = () => {
+    if (!d) return; d = null; pipEl.classList.remove('drag');
+    const r = pipEl.getBoundingClientRect(); prefs.set('pipPos', { x: r.left / innerWidth, y: r.top / innerHeight });
+  };
+  bar.addEventListener('pointerup', end); bar.addEventListener('pointercancel', end);
+  window.addEventListener('resize', () => { if (!pipEl.hidden) placePip(prefs.get('pipPos', null)); });
+}
+
+/* ---------- temporizadores ---------- */
+let audio = null;
+function startTimer(label, secs) {
+  try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch {}
+  S.timers.push({ id: Date.now() + Math.random(), label, end: Date.now() + secs * 1000, rang: false });
+  drawTimers();
+}
+function beep() {
+  if (!audio) return;
+  const t0 = audio.currentTime;
+  for (let i = 0; i < 3; i++) {
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = 880; o.connect(g); g.connect(audio.destination);
+    g.gain.setValueAtTime(0.0001, t0 + i * 0.4); g.gain.exponentialRampToValueAtTime(0.4, t0 + i * 0.4 + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + i * 0.4 + 0.3);
+    o.start(t0 + i * 0.4); o.stop(t0 + i * 0.4 + 0.32);
+  }
+}
+function drawTimers() {
+  const now = Date.now();
+  $('#timers').innerHTML = S.timers.map(t => {
+    const left = Math.max(0, Math.ceil((t.end - now) / 1000));
+    return `<div class="tm${left === 0 ? ' ring' : ''}"><span>${left === 0 ? esc(ui('timerDone')) : fmtClock(left)}</span><span style="font-weight:500;font-size:13px;max-width:30vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.label)}</span><button data-tid="${t.id}" aria-label="${esc(ui('close'))}">×</button></div>`;
+  }).join('');
+}
+setInterval(() => {
+  if (!S.timers.length) return;
+  for (const t of S.timers) if (!t.rang && Date.now() >= t.end) { t.rang = true; beep(); navigator.vibrate?.([300, 150, 300, 150, 300]); }
+  drawTimers();
+}, 1000);
+$('#timers').addEventListener('click', e => {
+  const b = e.target.closest('[data-tid]'); if (!b) return;
+  S.timers = S.timers.filter(t => String(t.id) !== b.dataset.tid); drawTimers();
+});
+
+/* ---------- pantalla encendida ---------- */
+let wakeLock = null;
+async function requestWake() { try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {} }
+function releaseWake() { try { wakeLock?.release(); } catch {} wakeLock = null; }
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && S.wake && location.hash.startsWith('#r/')) requestWake();
+});
+
+/* ---------- sincronización ---------- */
+function imageRefs(r) { return [r.cover, ...(r.steps || []).map(s => s.image)].filter(x => x && !/^(https?:|data:)/i.test(x)); }
+async function sync(interactive = true) {
+  if (S.syncing) return;
+  if (!S.clientId) { toast(ui('errClientId')); location.hash = 'settings'; return; }
+  S.syncing = true; markSync();
+  try {
+    if (!drive.tokenValid()) await drive.signIn(S.clientId, interactive);
+    const { recipes: files, images } = await drive.scan();
+    S.images = images; await meta.set('images', images);
+    const existing = new Map((await recipesDb.all()).filter(r => r._src === 'drive').map(r => [r._fileId, r]));
+    const seen = new Set(); let bad = 0;
+    for (const f of files) {
+      seen.add(f.id);
+      const old = existing.get(f.id);
+      if (old && old._modified === f.modifiedTime) continue;
+      try {
+        const r = JSON.parse(await (await drive.download(f.id)).text());
+        if (!r.title || !Array.isArray(r.steps)) { bad++; continue; }
+        r.id = String(r.id || f.name.replace(/\.json$/i, ''));
+        Object.assign(r, { _src: 'drive', _fileId: f.id, _modified: f.modifiedTime, _path: f.path });
+        if (old && old.id !== r.id) await recipesDb.del(old.id);
+        await recipesDb.put(r);
+      } catch (e) { bad++; console.warn('ChefE: receta no válida', f.path, e); }
+    }
+    for (const [fid, r] of existing) if (!seen.has(fid)) await recipesDb.del(r.id);
+    // Descarga las imágenes para tenerlas sin conexión.
+    for (const r of await recipesDb.all()) {
+      if (r._src !== 'drive') continue;
+      for (const ref of imageRefs(r)) {
+        const id = images[ref] || images['imagenes/' + ref];
+        if (id && !(await cachedImage(id))) { try { await storeImage(id, await drive.download(id)); } catch {} }
+      }
+    }
+    await meta.set('lastSync', Date.now());
+    await loadRecipes();
+    toast(`${ui('synced')} · ${S.recipes.filter(r => r._src === 'drive').length} ${ui('recipes')}${bad ? ` · ${bad} ⚠` : ''}`);
+    route(true);
+  } catch (e) {
+    const m = e.message;
+    toast(m === 'nofolder' ? ui('errNoFolder') : m === 'clientId' ? ui('errClientId') : !navigator.onLine ? ui('offline') : ui('errAuth') + ` (${m})`);
+  } finally { S.syncing = false; markSync(); }
+}
+function markSync() {
+  const b = $('#syncBtn');
+  b.classList.toggle('spin', S.syncing);
+  b.classList.toggle('attn', !S.syncing && prefs.get('driveLinked', false) && !drive.tokenValid());
+  b.title = S.syncing ? ui('syncing') : ui('sync');
+}
+$('#syncBtn').addEventListener('click', () => sync(true));
+
+/* ---------- ajustes ---------- */
+async function renderSettings() {
+  document.title = `${ui('settings')} · ChefE`;
+  const last = await meta.get('lastSync').catch(() => null);
+  const linked = prefs.get('driveLinked', false);
+  const themes = [['auto', 'themeAuto'], ['light', 'themeLight'], ['dark', 'themeDark'], ['eink', 'themeEink']];
+  const scales = [[0.9, 'A−'], [1, 'A'], [1.15, 'A+'], [1.3, 'A++']];
+  $('#view').innerHTML = `<div class="wrap set">
+    <a class="back" href="#">← ${esc(ui('library'))}</a>
+    <h1>${esc(ui('settings'))}</h1>
+    <section><h2>${esc(ui('theme'))}</h2><div class="seg" id="themes">${themes.map(([v, k]) => `<button class="chip" data-theme-v="${v}" aria-pressed="${S.theme === v}">${esc(ui(k))}</button>`).join('')}</div>
+      <h2 style="margin-top:18px">${esc(ui('textSize'))}</h2><div class="seg" id="scales">${scales.map(([v, l]) => `<button class="chip" data-scale="${v}" aria-pressed="${S.scale === v}">${l}</button>`).join('')}</div>
+      <label class="check" style="margin-top:12px"><input type="checkbox" id="wake" ${S.wake ? 'checked' : ''}>${esc(ui('wake'))}</label>
+      <label class="check"><input type="checkbox" id="sample" ${S.showSample ? 'checked' : ''}>${esc(ui('showSample'))}</label></section>
+    <section><h2>${esc(ui('drive'))}</h2>
+      <p class="status">${linked ? `<b>${esc(ui('connected'))}</b>` : esc(ui('notConnected'))} · ${esc(ui('lastSync'))}: ${last ? esc(new Date(last).toLocaleString(LOCALE[S.lang])) : esc(ui('never'))}</p>
+      <p class="help">${esc(ui('folderHelp'))}</p>
+      <label for="cid" style="margin-top:14px">${esc(ui('clientId'))}</label>
+      <input type="text" id="cid" value="${esc(S.clientId)}" placeholder="123456789-abc.apps.googleusercontent.com" autocomplete="off" spellcheck="false">
+      <p class="help">${esc(ui('clientIdHelp'))}</p>
+      <div class="row"><button class="btn red" id="connect">${esc(linked ? ui('sync') : ui('connect'))}</button>${linked ? `<button class="btn ghost" id="disc">${esc(ui('disconnect'))}</button>` : ''}</div></section>
+    <section><h2>${esc(ui('import'))}</h2><div class="row"><button class="btn ghost" id="imp">${esc(ui('import'))}</button></div></section>
+    <section class="links"><a href="https://github.com/jmeterovic-bit/ChefE/blob/main/docs/CONFIGURAR-GOOGLE-DRIVE.md" target="_blank" rel="noopener">${esc(ui('guide'))}</a><a href="https://github.com/jmeterovic-bit/ChefE/blob/main/docs/FORMATO-RECETAS.md" target="_blank" rel="noopener">${esc(ui('format'))}</a>
+      <p class="help">ChefE ${VERSION}</p></section></div>`;
+  const v = $('#view');
+  $('#themes', v).addEventListener('click', e => { const b = e.target.closest('[data-theme-v]'); if (!b) return; S.theme = b.dataset.themeV; prefs.set('theme', S.theme); applyLook(); renderSettings(); });
+  $('#scales', v).addEventListener('click', e => { const b = e.target.closest('[data-scale]'); if (!b) return; S.scale = +b.dataset.scale; prefs.set('scale', S.scale); applyLook(); renderSettings(); });
+  $('#wake', v).addEventListener('change', e => { S.wake = e.target.checked; prefs.set('wake', S.wake); });
+  $('#sample', v).addEventListener('change', async e => { S.showSample = e.target.checked; prefs.set('showSample', S.showSample); await loadRecipes(); });
+  $('#cid', v).addEventListener('change', e => { S.clientId = e.target.value.trim(); prefs.set('clientId', S.clientId); });
+  $('#connect', v).addEventListener('click', async () => { S.clientId = $('#cid').value.trim(); prefs.set('clientId', S.clientId); await sync(true); });
+  $('#disc', v)?.addEventListener('click', () => { drive.signOut(); markSync(); renderSettings(); });
+  $('#imp', v).addEventListener('click', () => $('#fileIn').click());
+}
+$('#fileIn').addEventListener('change', async e => {
+  let n = 0;
+  for (const file of e.target.files) {
+    try {
+      const r = JSON.parse(await file.text());
+      if (!r.title || !Array.isArray(r.steps)) continue;
+      r.id = String(r.id || file.name.replace(/\.json$/i, '')); r._src = 'local';
+      await recipesDb.put(r); n++;
+    } catch {}
+  }
+  e.target.value = '';
+  await loadRecipes();
+  toast(`${ui('imported')}: ${n}`);
+});
+
+/* ---------- varios ---------- */
+let toastT;
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 3500);
+}
+let installEvt = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; $('#installBtn').hidden = false; });
+$('#installBtn').addEventListener('click', async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice; installEvt = null; $('#installBtn').hidden = true; });
+window.addEventListener('online', markSync);

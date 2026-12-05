@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jmeterovic-bit.github.io/ChefE/schema/recipe.schema.json",
+  "title": "Receta ChefE (chefe/1)",
+  "type": "object",
+  "required": ["schema", "id", "title", "ingredients", "steps"],
+  "$defs": {
+    "text": {
+      "description": "Texto en los tres idiomas. Se recomienda llenar siempre es, fr y en.",
+      "type": "object",
+      "properties": { "es": { "type": "string" }, "fr": { "type": "string" }, "en": { "type": "string" } },
+      "minProperties": 1,
+      "additionalProperties": false
+    },
+    "qty": {
+      "oneOf": [
+        { "type": "number", "exclusiveMinimum": 0 },
+        { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "Rango [mín, máx]" }
+      ]
+    },
+    "unit": {
+      "description": "Código de unidad (se traduce solo) o texto trilingüe para unidades raras.",
+      "oneOf": [
+        { "enum": ["g","kg","mg","ml","cl","dl","l","tsp","tbsp","cup","pinch","clove","slice","can","bunch","sprig","leaf","sheet","knob","handful","oz","lb","to_taste"] },
+        { "$ref": "#/$defs/text" }
+      ]
+    },
+    "image": { "type": "string", "description": "Ruta relativa a ChefE/imagenes en Drive (p. ej. 'tarte-tatin/paso-3.jpg') o URL https." }
+  },
+  "properties": {
+    "schema": { "const": "chefe/1" },
+    "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "description": "Identificador único en minúsculas con guiones; igual al nombre del archivo sin .json." },
+    "title": { "$ref": "#/$defs/text" },
+    "summary": { "$ref": "#/$defs/text" },
+    "lang": { "enum": ["es", "fr", "en"], "description": "Idioma original de la receta." },
+    "servings": { "type": "number", "exclusiveMinimum": 0, "description": "Porciones base; las cantidades se escalan a partir de este número." },
+    "time": {
+      "type": "object",
+      "description": "Minutos.",
+      "properties": { "prep": { "type": "number" }, "cook": { "type": "number" }, "rest": { "type": "number" }, "total": { "type": "number" } },
+      "additionalProperties": false
+    },
+    "difficulty": { "enum": ["easy", "medium", "hard"] },
+    "tags": { "type": "array", "items": { "oneOf": [ { "type": "string" }, { "$ref": "#/$defs/text" } ] } },
+    "cover": { "$ref": "#/$defs/image" },
+    "source": {
+      "type": "object",
+      "properties": {
+        "type": { "enum": ["video", "web", "text", "book", "family", "other"] },
+        "url": { "type": "string", "format": "uri" },
+        "author": { "type": "string" },
+        "title": { "type": "string" }
+      }
+    },
+    "video": {
+      "type": "object",
+      "required": ["url"],
+      "description": "Se abre en la ventana flotante. YouTube, Vimeo, Dailymotion, TikTok, Instagram, Facebook o un .mp4 directo.",
+      "properties": { "url": { "type": "string", "format": "uri" }, "start": { "type": "number", "description": "Segundo de inicio." } }
+    },
+    "equipment": { "$ref": "#/$defs/text" },
+    "ingredients": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+          "group": { "$ref": "#/$defs/text" },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["name"],
+              "properties": {
+                "id": { "type": "string", "description": "Clave en inglés, sin espacios, para referenciarlo desde los pasos." },
+                "qty": { "$ref": "#/$defs/qty" },
+                "unit": { "$ref": "#/$defs/unit" },
+                "name": { "$ref": "#/$defs/text" },
+                "note": { "$ref": "#/$defs/text" },
+                "optional": { "type": "boolean" }
+              },
+              "additionalProperties": false
+            }
+          }
+        }
+      }
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["text"],
+        "properties": {
+          "title": { "$ref": "#/$defs/text" },
+          "text": { "$ref": "#/$defs/text" },
+          "critical": { "type": "boolean", "description": "Paso clave: se resalta y debería llevar imagen." },
+          "image": { "$ref": "#/$defs/image" },
+          "imageCaption": { "$ref": "#/$defs/text" },
+          "ingredients": { "type": "array", "items": { "type": "string" }, "description": "ids de los ingredientes que usa este paso." },
+          "timer": { "type": "number", "description": "Minutos; muestra un botón de temporizador." },
+          "videoTime": { "type": "number", "description": "Segundo del video donde se ve este paso." }
+        },
+        "additionalProperties": false
+      }
+    },
+    "notes": { "$ref": "#/$defs/text" },
+    "created": { "type": "string", "format": "date" },
+    "updated": { "type": "string", "format": "date" }
+  }
+}

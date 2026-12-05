@@ -1,0 +1,285 @@
+{
+  "schema": "chefe/1",
+  "id": "tarte-tatin",
+  "title": {
+    "es": "Tarta Tatin",
+    "fr": "Tarte Tatin",
+    "en": "Tarte Tatin"
+  },
+  "summary": {
+    "es": "La clásica tarta francesa invertida: manzanas cocidas en caramelo bajo una tapa de hojaldre que se voltea al servir.",
+    "fr": "La grande classique renversée : des pommes confites dans le caramel sous un couvercle de pâte feuilletée, retournée au service.",
+    "en": "The classic French upside-down tart: apples cooked in caramel under a lid of puff pastry, flipped over to serve."
+  },
+  "lang": "fr",
+  "servings": 6,
+  "time": {
+    "prep": 25,
+    "cook": 55,
+    "total": 90
+  },
+  "difficulty": "medium",
+  "tags": [
+    {
+      "es": "postre",
+      "fr": "dessert",
+      "en": "dessert"
+    },
+    {
+      "es": "francesa",
+      "fr": "française",
+      "en": "French"
+    },
+    {
+      "es": "manzana",
+      "fr": "pomme",
+      "en": "apple"
+    }
+  ],
+  "cover": "tatin-manzanas.svg",
+  "source": {
+    "type": "video",
+    "url": "https://www.youtube.com/watch?v=ayxbMXR0KtY",
+    "author": "Adam Byatt"
+  },
+  "video": {
+    "url": "https://www.youtube.com/watch?v=ayxbMXR0KtY"
+  },
+  "equipment": {
+    "es": "Sartén de 24 cm apta para horno (o molde para tatin) y un plato más grande que la sartén.",
+    "fr": "Poêle de 24 cm allant au four (ou moule à tatin) et un plat plus grand que la poêle.",
+    "en": "24 cm ovenproof skillet (or tatin pan) and a plate larger than the pan."
+  },
+  "ingredients": [
+    {
+      "group": {
+        "es": "Caramelo",
+        "fr": "Caramel",
+        "en": "Caramel"
+      },
+      "items": [
+        {
+          "id": "sugar",
+          "qty": 150,
+          "unit": "g",
+          "name": {
+            "es": "azúcar",
+            "fr": "sucre",
+            "en": "sugar"
+          }
+        },
+        {
+          "id": "butter",
+          "qty": 80,
+          "unit": "g",
+          "name": {
+            "es": "mantequilla",
+            "fr": "beurre",
+            "en": "butter"
+          },
+          "note": {
+            "es": "fría, en trozos; mejor con sal",
+            "fr": "froid, en morceaux ; demi-sel de préférence",
+            "en": "cold, in pieces; salted is best"
+          }
+        }
+      ]
+    },
+    {
+      "group": {
+        "es": "Fruta",
+        "fr": "Fruits",
+        "en": "Fruit"
+      },
+      "items": [
+        {
+          "id": "apples",
+          "qty": [
+            7,
+            8
+          ],
+          "name": {
+            "es": "manzanas firmes",
+            "fr": "pommes fermes",
+            "en": "firm apples"
+          },
+          "note": {
+            "es": "Golden, Reineta o Pink Lady",
+            "fr": "Golden, reinette ou Pink Lady",
+            "en": "Golden Delicious, Reinette or Pink Lady"
+          }
+        },
+        {
+          "id": "lemon",
+          "qty": 0.5,
+          "name": {
+            "es": "limón",
+            "fr": "citron",
+            "en": "lemon"
+          },
+          "note": {
+            "es": "solo el jugo",
+            "fr": "le jus seulement",
+            "en": "juice only"
+          }
+        }
+      ]
+    },
+    {
+      "group": {
+        "es": "Masa",
+        "fr": "Pâte",
+        "en": "Pastry"
+      },
+      "items": [
+        {
+          "id": "pastry",
+          "qty": 1,
+          "unit": "sheet",
+          "name": {
+            "es": "masa de hojaldre",
+            "fr": "pâte feuilletée",
+            "en": "puff pastry"
+          },
+          "note": {
+            "es": "unos 230 g, bien fría",
+            "fr": "environ 230 g, bien froide",
+            "en": "about 230 g, well chilled"
+          }
+        }
+      ]
+    },
+    {
+      "group": {
+        "es": "Para servir",
+        "fr": "Pour servir",
+        "en": "To serve"
+      },
+      "items": [
+        {
+          "id": "cream",
+          "unit": "to_taste",
+          "optional": true,
+          "name": {
+            "es": "crème fraîche o helado de vainilla",
+            "fr": "crème fraîche ou glace vanille",
+            "en": "crème fraîche or vanilla ice cream"
+          }
+        }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "text": {
+        "es": "Precalienta el horno a 190 °C (180 °C con ventilador).",
+        "fr": "Préchauffez le four à 190 °C (180 °C chaleur tournante).",
+        "en": "Preheat the oven to 190 °C (180 °C fan)."
+      }
+    },
+    {
+      "ingredients": [
+        "apples",
+        "lemon"
+      ],
+      "text": {
+        "es": "Pela las manzanas, córtalas en cuartos y quítales el corazón. Rocíalas con el jugo de limón para que no se oscurezcan.",
+        "fr": "Épluchez les pommes, coupez-les en quartiers et retirez le cœur. Arrosez-les de jus de citron pour qu’elles ne noircissent pas.",
+        "en": "Peel, quarter and core the apples. Toss them with the lemon juice so they don’t brown."
+      }
+    },
+    {
+      "critical": true,
+      "ingredients": [
+        "sugar",
+        "butter"
+      ],
+      "image": "tatin-caramelo.svg",
+      "imageCaption": {
+        "es": "Retira del fuego cuando tenga color ámbar, antes de que se ponga marrón oscuro.",
+        "fr": "Retirez du feu à la couleur ambrée, avant qu’il ne devienne brun foncé.",
+        "en": "Take it off the heat at amber, before it turns dark brown."
+      },
+      "text": {
+        "es": "Pon el azúcar en la sartén a fuego medio, sin remover: solo gira la sartén hasta que se derrita y tome un color ámbar. Fuera del fuego, añade la mantequilla en trozos y mezcla hasta que quede liso.",
+        "fr": "Mettez le sucre dans la poêle à feu moyen, sans remuer : faites seulement tourner la poêle jusqu’à ce qu’il fonde et devienne ambré. Hors du feu, ajoutez le beurre en morceaux et mélangez jusqu’à ce que ce soit lisse.",
+        "en": "Put the sugar in the pan over medium heat without stirring: just swirl the pan until it melts and turns amber. Off the heat, add the butter in pieces and stir until smooth."
+      }
+    },
+    {
+      "critical": true,
+      "ingredients": [
+        "apples"
+      ],
+      "image": "tatin-manzanas.svg",
+      "imageCaption": {
+        "es": "Cuartos de pie, bien apretados: al cocerse encogen.",
+        "fr": "Quartiers debout, bien serrés : ils réduisent à la cuisson.",
+        "en": "Quarters standing up and packed tight: they shrink as they cook."
+      },
+      "text": {
+        "es": "Acomoda los cuartos de manzana de pie, con el lado redondeado hacia abajo, en círculos concéntricos y muy apretados sobre el caramelo.",
+        "fr": "Disposez les quartiers de pomme debout, côté bombé vers le bas, en cercles concentriques bien serrés sur le caramel.",
+        "en": "Stand the apple quarters on the caramel, rounded side down, in tight concentric circles."
+      }
+    },
+    {
+      "timer": 15,
+      "text": {
+        "es": "Cocina a fuego medio-bajo unos 15 minutos, hasta que el caramelo burbujee entre las manzanas y estas empiecen a ablandarse.",
+        "fr": "Faites cuire à feu moyen-doux environ 15 minutes, jusqu’à ce que le caramel bouillonne entre les pommes et qu’elles commencent à s’attendrir.",
+        "en": "Cook over medium-low heat for about 15 minutes, until the caramel bubbles up between the apples and they start to soften."
+      }
+    },
+    {
+      "ingredients": [
+        "pastry"
+      ],
+      "text": {
+        "es": "Corta un disco de hojaldre 2 cm más grande que la sartén. Cúbrelas con él, mete los bordes hacia dentro entre las manzanas y el borde de la sartén, y pínchalo con un tenedor.",
+        "fr": "Découpez un disque de pâte 2 cm plus grand que la poêle. Posez-le sur les pommes, rentrez les bords entre les pommes et la paroi, puis piquez-le à la fourchette.",
+        "en": "Cut a disc of pastry 2 cm wider than the pan. Lay it over the apples, tuck the edges down between the apples and the side of the pan, and prick it with a fork."
+      }
+    },
+    {
+      "timer": 30,
+      "text": {
+        "es": "Hornea de 30 a 35 minutos, hasta que el hojaldre esté bien dorado e inflado.",
+        "fr": "Enfournez 30 à 35 minutes, jusqu’à ce que la pâte soit bien dorée et gonflée.",
+        "en": "Bake for 30 to 35 minutes, until the pastry is deep golden and puffed."
+      }
+    },
+    {
+      "critical": true,
+      "timer": 5,
+      "image": "tatin-voltear.svg",
+      "imageCaption": {
+        "es": "Plato encima, un solo movimiento firme, y levanta la sartén.",
+        "fr": "Le plat dessus, un seul geste franc, puis soulevez la poêle.",
+        "en": "Plate on top, one confident motion, then lift the pan."
+      },
+      "text": {
+        "es": "Deja reposar 5 minutos, no más, o el caramelo se endurece. Pon el plato boca abajo sobre la sartén y, con guantes, voltea todo de un solo movimiento firme. Si alguna manzana queda pegada, devuélvela a su lugar.",
+        "fr": "Laissez reposer 5 minutes, pas plus, sinon le caramel durcit. Posez le plat à l’envers sur la poêle et, avec des gants, retournez le tout d’un seul geste franc. Si une pomme reste collée, remettez-la en place.",
+        "en": "Rest for 5 minutes, no longer, or the caramel will set. Put the plate upside down over the pan and, wearing oven gloves, flip everything in one confident motion. Put back any apple that sticks to the pan."
+      }
+    },
+    {
+      "ingredients": [
+        "cream"
+      ],
+      "text": {
+        "es": "Sirve tibia con crème fraîche o helado de vainilla.",
+        "fr": "Servez tiède avec de la crème fraîche ou une boule de glace vanille.",
+        "en": "Serve warm with crème fraîche or vanilla ice cream."
+      }
+    }
+  ],
+  "notes": {
+    "es": "Si el caramelo se endureció antes de voltear, calienta la base de la sartén 1 o 2 minutos en el fuego y vuelve a intentarlo.",
+    "fr": "Si le caramel a durci avant de démouler, chauffez le fond de la poêle 1 à 2 minutes sur le feu et réessayez.",
+    "en": "If the caramel has set before you flip it, warm the base of the pan on the stove for 1 to 2 minutes and try again."
+  },
+  "created": "2026-12-05",
+  "updated": "2026-12-05"
+}
