@@ -1,5 +1,9 @@
 # Configurar Google Drive para ChefE
 
+> **Ya está hecho.** El proyecto `ChefE` existe en Google Cloud y la app trae su ID de cliente preconfigurado,
+> así que en cada dispositivo basta con ir a **Ajustes → Conectar Google Drive** con una cuenta autorizada como
+> usuario de prueba (se agregan más en *Google Auth Platform → Público*). Lo que sigue documenta cómo se configuró.
+
 ChefE lee tus recetas desde una carpeta de tu Google Drive. Para que la app pueda pedirte permiso, Google exige un
 **ID de cliente OAuth**. Se crea una sola vez, es gratis y tarda unos 10 minutos.
 

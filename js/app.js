@@ -3,7 +3,9 @@ import { UI, UNITS, LANGS } from './i18n.js';
 import { recipesDb, meta, cachedImage, storeImage, prefs } from './store.js';
 import * as drive from './drive.js';
 
-const VERSION = '1.0.0';
+const VERSION = '1.0.1';
+// ID de cliente OAuth público del proyecto ChefE en Google Cloud (no es un secreto).
+const DEFAULT_CLIENT_ID = '759583566915-03k1do31b1fg141ldau1s6drtfodc652.apps.googleusercontent.com';
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const norm = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -16,7 +18,7 @@ const S = {
   scale: prefs.get('scale', 1),
   wake: prefs.get('wake', true),
   showSample: prefs.get('showSample', true),
-  clientId: prefs.get('clientId', ''),
+  clientId: prefs.get('clientId', '') || DEFAULT_CLIENT_ID,
   recipes: [], sample: null, images: {},
   q: '', tag: null, servings: {}, done: {}, used: {}, cur: {}, tab: 'steps',
   timers: [], syncing: false,

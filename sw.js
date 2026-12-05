@@ -1,5 +1,5 @@
 // Service worker: guarda la app para usarla sin conexión.
-const CACHE = 'chefe-shell-v1';
+const CACHE = 'chefe-shell-v2';
 const SHELL = [
   './', 'index.html', 'css/app.css', 'js/app.js', 'js/i18n.js', 'js/store.js', 'js/drive.js',
   'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
