@@ -65,6 +65,10 @@ h1,h2,h3{font-family:var(--title);line-height:1.08;margin:0;text-wrap:balance}
 .icon-btn:hover{background:var(--paper)}
 .icon-btn.spin svg{animation:spin 1s linear infinite}
 .icon-btn.attn{color:var(--accent)}
+.wake-btn{display:inline-flex;gap:6px;padding:0 10px;border:1.5px solid var(--line);border-radius:999px;height:40px;align-self:center}
+.wake-btn[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.wake-btn[aria-pressed=true]:hover{background:var(--accent)}
+@media (max-width:760px){.wake-btn .lbl{display:none}.wake-btn{padding:0;width:40px;min-width:40px;justify-content:center}}
 @keyframes spin{to{transform:rotate(360deg)}}
 @media (max-width:460px){.brand span{display:none}.langs button{min-width:40px}}
 
@@ -227,3 +231,5 @@ figcaption{font-size:14px;color:var(--muted);margin-top:6px}
 .toast{position:fixed;left:50%;transform:translateX(-50%);top:calc(var(--top) + 14px + env(safe-area-inset-top));z-index:70;background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:999px;font-weight:600;box-shadow:var(--shadow);max-width:92vw}
 :root[data-theme^=eink] .toast{background:#fff;color:#000;border:3px solid #000}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+#installBtn{white-space:nowrap}
+@media (max-width:460px){#installBtn{font-size:12px;padding:0 4px}}

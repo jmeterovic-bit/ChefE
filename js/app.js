@@ -5,7 +5,7 @@ import * as drive from './drive.js';
 import { scaleMode, scaleValue, isBaking } from './scale.js';
 import { AI_PROMPT, parseRecipeText, slug } from './aiprompt.js';
 
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 // ID de cliente OAuth público del proyecto ChefE en Google Cloud (no es un secreto).
 const DEFAULT_CLIENT_ID = '759583566915-03k1do31b1fg141ldau1s6drtfodc652.apps.googleusercontent.com';
 const $ = (s, r = document) => r.querySelector(s);
@@ -18,7 +18,7 @@ const S = {
   lang: prefs.get('lang', guessLang()),
   theme: prefs.get('theme', 'auto'),
   scale: prefs.get('scale', 1),
-  wake: prefs.get('wake', true),
+  wake: prefs.get('wake', false),
   showSample: prefs.get('showSample', true),
   clientId: prefs.get('clientId', '') || DEFAULT_CLIENT_ID,
   recipes: [], sample: null, images: {},
@@ -70,6 +70,7 @@ function applyLook() {
 function renderLangs() {
   $('#langs').innerHTML = LANGS.map(l => `<button type="button" data-lang="${l}" aria-pressed="${l === S.lang}">${l.toUpperCase()}</button>`).join('');
   $('#syncBtn').setAttribute('aria-label', ui('sync'));
+  drawWake();
   $('#settingsBtn').setAttribute('aria-label', ui('settings'));
   $('#installBtn').textContent = ui('install');
 }
@@ -85,7 +86,6 @@ function route(keepScroll) {
   const h = decodeURIComponent(location.hash.slice(1));
   const y = window.scrollY;
   const panes = [...document.querySelectorAll('#view .pane')].map(x => x.scrollTop);
-  releaseWake();
   document.body.classList.toggle('in-recipe', h.startsWith('r/'));
   if (h === 'settings') renderSettings();
   else if (h === 'add') renderAdd();
@@ -295,7 +295,6 @@ function renderRecipe(id) {
       </article>
     </div></div>`;
   hydrateImages($('#view'));
-  if (S.wake) requestWake();
 
   const view = $('#view');
   view.querySelector('.ing-top').addEventListener('click', e => {
@@ -497,10 +496,33 @@ $('#timers').addEventListener('click', e => {
 
 /* ---------- pantalla encendida ---------- */
 let wakeLock = null;
-async function requestWake() { try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {} }
+// Botón de la barra superior: mientras está activo, la pantalla no se apaga (en cualquier vista).
+async function requestWake() {
+  if (!('wakeLock' in navigator)) return false;
+  try { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); return true; }
+  catch { return false; }
+}
 function releaseWake() { try { wakeLock?.release(); } catch {} wakeLock = null; }
+function drawWake() {
+  const b = $('#wakeBtn');
+  b.setAttribute('aria-pressed', String(S.wake));
+  b.title = ui('wakeBtn'); b.setAttribute('aria-label', ui('wakeBtn'));
+  b.querySelector('.lbl').textContent = ui('wakeShort');
+}
+async function setWake(on, quiet) {
+  S.wake = on; prefs.set('wake', on); drawWake();
+  if (on) {
+    const ok = await requestWake();
+    if (!quiet) toast(ok ? ui('wakeOn') : ui('wakeNo'));
+    if (!ok && !quiet) { S.wake = false; prefs.set('wake', false); drawWake(); }
+  } else { releaseWake(); if (!quiet) toast(ui('wakeOff')); }
+}
+$('#wakeBtn').addEventListener('click', () => setWake(!S.wake));
+drawWake();
+if (S.wake) requestWake();
+// El sistema suelta el bloqueo al cambiar de app; se vuelve a pedir al regresar.
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && S.wake && location.hash.startsWith('#r/')) requestWake();
+  if (document.visibilityState === 'visible' && S.wake && !wakeLock) requestWake();
 });
 
 /* ---------- sincronización ---------- */
@@ -616,7 +638,7 @@ async function renderSettings() {
   const v = $('#view');
   $('#themes', v).addEventListener('click', e => { const b = e.target.closest('[data-theme-v]'); if (!b) return; S.theme = b.dataset.themeV; prefs.set('theme', S.theme); applyLook(); renderSettings(); });
   $('#scales', v).addEventListener('click', e => { const b = e.target.closest('[data-scale]'); if (!b) return; S.scale = +b.dataset.scale; prefs.set('scale', S.scale); applyLook(); renderSettings(); });
-  $('#wake', v).addEventListener('change', e => { S.wake = e.target.checked; prefs.set('wake', S.wake); });
+  $('#wake', v).addEventListener('change', e => setWake(e.target.checked, true));
   $('#sample', v).addEventListener('change', async e => { S.showSample = e.target.checked; prefs.set('showSample', S.showSample); await loadRecipes(); });
   $('#cid', v).addEventListener('change', e => { S.clientId = e.target.value.trim(); prefs.set('clientId', S.clientId); });
   $('#connect', v).addEventListener('click', async () => { S.clientId = $('#cid').value.trim(); prefs.set('clientId', S.clientId); await sync(true); });
