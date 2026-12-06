@@ -49,6 +49,17 @@ Cada receta es un archivo JSON en `ChefE/recetas/` de Google Drive. Todos los te
 - `name` es lo que aparece en la ventana emergente con los otros dos idiomas al pasar el cursor o mantener pulsado.
 - `id` (en inglés, sin espacios) permite que los pasos indiquen qué ingredientes usan.
 - `optional: true` marca un ingrediente opcional.
+- `scale` (opcional) dice cómo se ajusta al cambiar las porciones:
+  - `linear`: proporcional (harina, azúcar, líquidos, carne…). Es lo normal.
+  - `whole`: se cuenta (huevos, latas, dientes de ajo): se redondea a la unidad o a ½, nunca menos de 1.
+  - `leavening`: polvo de hornear, bicarbonato, levadura. Al aumentar crece menos (×2 porciones → ×1,74); al reducir, proporcional.
+  - `seasoning`: sal fuera de masas, especias, ají, extractos. Al aumentar crece menos (×2 → ×1,6) y conviene probar.
+  - `fixed`: pizca, a gusto, aceite para freír o para engrasar: no cambia.
+  Si no se indica, ChefE lo deduce del nombre (en masas con harina la sal escala en proporción, como en el porcentaje de panadero).
+
+## Agregar recetas desde otra IA
+
+En ChefE: **+ Agregar receta → Copiar instrucciones para la IA**. Pega ese texto en ChatGPT, Gemini, Claude, etc., y añade la receta al final (texto, enlace o video). Copia el JSON que responde, pégalo en ChefE y pulsa **Importar receta**. Si Drive está conectado, ChefE lo sube (a `ChefE/recetas`, o a la carpeta `ChefE importadas` si Google no le permite escribir ahí) y aparece en tus otros dispositivos al sincronizar.
 
 ## Pasos
 

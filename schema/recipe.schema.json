@@ -77,7 +77,8 @@
                 "unit": { "$ref": "#/$defs/unit" },
                 "name": { "$ref": "#/$defs/text" },
                 "note": { "$ref": "#/$defs/text" },
-                "optional": { "type": "boolean" }
+                "optional": { "type": "boolean" },
+                "scale": { "enum": ["linear", "whole", "leavening", "seasoning", "fixed"], "description": "Cómo se ajusta al cambiar porciones. linear: proporcional. whole: se cuenta (huevos, latas), se redondea. leavening: polvo de hornear, bicarbonato, levadura (crece menos al aumentar). seasoning: sal fuera de masas, especias (crece menos; probar). fixed: pizca, a gusto, aceite para freír o engrasar. Si falta, la app lo deduce del nombre." }
               },
               "additionalProperties": false
             }

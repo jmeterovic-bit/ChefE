@@ -7,7 +7,7 @@
 ChefE lee tus recetas desde una carpeta de tu Google Drive. Para que la app pueda pedirte permiso, Google exige un
 **ID de cliente OAuth**. Se crea una sola vez, es gratis y tarda unos 10 minutos.
 
-> ChefE solo pide permiso de **lectura** (`drive.readonly`). El token queda guardado únicamente en tu dispositivo,
+> ChefE pide permiso de **lectura** (`drive.readonly`) y `drive.file`, que solo le deja crear y editar los archivos que la propia app sube (las recetas que importas). No puede modificar ni borrar nada más. El token queda guardado únicamente en tu dispositivo,
 > y la app no envía tus datos a ningún otro servidor: habla directamente con Google.
 
 ## 1. Crear el proyecto en Google Cloud
@@ -22,7 +22,7 @@ ChefE lee tus recetas desde una carpeta de tu Google Drive. Para que la app pued
 2. Nombre de la app: `ChefE`. Correo de asistencia: el tuyo.
 3. Público: **Externo**. Correo de contacto: el tuyo. Acepta y crea.
 4. En **Público → Usuarios de prueba**, agrega tu propia cuenta de Gmail (y la de quien quieras que use la app).
-5. En **Acceso a los datos → Agregar o quitar permisos**, agrega `https://www.googleapis.com/auth/drive.readonly` y guarda.
+5. En **Acceso a los datos → Agregar o quitar permisos**, agrega `https://www.googleapis.com/auth/drive.readonly` y `https://www.googleapis.com/auth/drive.file`, y guarda.
 
 La app puede quedarse en modo *Prueba*: para uso personal no hace falta publicarla ni verificarla.
 

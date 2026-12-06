@@ -2,8 +2,10 @@
 import { UI, UNITS, LANGS } from './i18n.js';
 import { recipesDb, meta, cachedImage, storeImage, prefs } from './store.js';
 import * as drive from './drive.js';
+import { scaleMode, scaleValue, isBaking } from './scale.js';
+import { AI_PROMPT, parseRecipeText, slug } from './aiprompt.js';
 
-const VERSION = '1.0.1';
+const VERSION = '1.1.0';
 // ID de cliente OAuth público del proyecto ChefE en Google Cloud (no es un secreto).
 const DEFAULT_CLIENT_ID = '759583566915-03k1do31b1fg141ldau1s6drtfodc652.apps.googleusercontent.com';
 const $ = (s, r = document) => r.querySelector(s);
@@ -63,7 +65,7 @@ function applyLook() {
   if (S.theme === 'auto') delete root.dataset.theme; else root.dataset.theme = S.theme;
   root.style.fontSize = (S.scale * 100) + '%';
   root.lang = S.lang;
-  $('meta[name=theme-color]').content = S.theme === 'eink' ? '#ffffff' : '#D63A2F';
+  $('meta[name=theme-color]').content = S.theme === 'einkbw' ? '#ffffff' : '#D63A2F';
 }
 function renderLangs() {
   $('#langs').innerHTML = LANGS.map(l => `<button type="button" data-lang="${l}" aria-pressed="${l === S.lang}">${l.toUpperCase()}</button>`).join('');
@@ -82,11 +84,14 @@ let lastView = '';
 function route(keepScroll) {
   const h = decodeURIComponent(location.hash.slice(1));
   const y = window.scrollY;
+  const panes = [...document.querySelectorAll('#view .pane')].map(x => x.scrollTop);
   releaseWake();
+  document.body.classList.toggle('in-recipe', h.startsWith('r/'));
   if (h === 'settings') renderSettings();
+  else if (h === 'add') renderAdd();
   else if (h.startsWith('r/')) renderRecipe(h.slice(2));
   else renderLibrary();
-  if (keepScroll === true && lastView === h) window.scrollTo(0, y);
+  if (keepScroll === true && lastView === h) { window.scrollTo(0, y); document.querySelectorAll('#view .pane').forEach((x, i) => { x.scrollTop = panes[i] || 0; }); }
   else if (lastView !== h) window.scrollTo(0, 0);
   lastView = h;
 }
@@ -111,7 +116,7 @@ function renderLibrary() {
   for (const r of S.recipes) for (const t of r.tags || []) tagMap.set(tagKey(t), tr(t));
   const tags = [...tagMap].sort((a, b) => a[1].localeCompare(b[1], S.lang));
   $('#view').innerHTML = `<div class="wrap">
-    <div class="lib-head"><h1>${esc(ui('library'))}</h1><span class="count" id="count"></span></div>
+    <div class="lib-head"><h1>${esc(ui('library'))}</h1><span class="count" id="count"></span><a class="btn ghost add" href="#add">+ ${esc(ui('addRecipe'))}</a></div>
     <input class="search" id="q" type="search" placeholder="${esc(ui('search'))}" value="${esc(S.q)}" autocomplete="off">
     ${tags.length ? `<div class="chips" id="tags"><button class="chip" data-tag="" aria-pressed="${!S.tag}">${esc(ui('all'))}</button>${tags.map(([k, l]) => `<button class="chip" data-tag="${esc(k)}" aria-pressed="${S.tag === k}">${esc(l)}</button>`).join('')}</div>` : '<div style="height:16px"></div>'}
     <div class="grid" id="grid"></div></div>`;
@@ -135,7 +140,7 @@ function drawGrid() {
     <div class="cov">${r.cover ? `<img class="pic" data-ref="${esc(r.cover)}" data-rid="${esc(r.id)}" alt="">` : `<span class="ph">${esc(tr(r.title).slice(0, 1))}</span>`}</div>
     <div class="txt"><h2>${esc(tr(r.title))}</h2><p>${esc(tr(r.summary))}</p>
     <div class="meta">${r.time?.total ? `<span>${esc(fmtTime(r.time.total))}</span>` : ''}${r.servings ? `<span>${r.servings} ${esc(ui('servings'))}</span>` : ''}
-    ${r._src === 'sample' ? `<span class="badge">${esc(ui('sample'))}</span>` : r._src === 'local' ? `<span class="badge">${esc(ui('local'))}</span>` : ''}</div></div></a>`).join('');
+    ${r._src === 'sample' ? `<span class="badge">${esc(ui('sample'))}</span>` : r._src === 'local' ? `<span class="badge">${esc(r._pending ? ui('pending') : ui('local'))}</span>` : ''}</div></div></a>`).join('');
   hydrateImages(grid);
 }
 
@@ -174,18 +179,23 @@ function fmtNum(v, unit) {
   const whole = Math.floor(v + 1e-9), rem = v - whole;
   let best = FRACS[0], bd = 1;
   for (const f of FRACS) { const d = Math.abs(rem - f[0]); if (d < bd) { bd = d; best = f; } }
-  if (bd > 0.06) return (Math.round(v * 10) / 10).toLocaleString(loc);
+  if (bd > 0.07 && v >= 10) return String(Math.round(v));
   const w = best[0] === 1 ? whole + 1 : whole;
   return best[1] ? (w ? `${w} ${best[1]}` : best[1]) : String(w);
 }
-function qtyText(it, f) {
-  if (it.unit === 'to_taste') return unitText(it.unit, 1);
-  if (it.qty == null) return '';
-  const q = Array.isArray(it.qty) ? it.qty : [it.qty];
-  const n = q.map(v => fmtNum(v * f, it.unit)).join('–');
-  const max = q[q.length - 1] * f;
-  return it.unit ? `${n} ${unitText(it.unit, max)}` : n;
+// Cantidad escalada con criterio (ver js/scale.js). Devuelve { text, adj, half }.
+function qtyInfo(it, f, baking) {
+  if (it.unit === 'to_taste') return { text: unitText(it.unit, 1), adj: false };
+  if (it.qty == null) return { text: '', adj: false };
+  const mode = scaleMode(it, baking);
+  const q = (Array.isArray(it.qty) ? it.qty : [it.qty]).map(v => scaleValue(v, f, mode));
+  const n = q.map(x => fmtNum(x.v, it.unit)).join('–');
+  const max = q[q.length - 1].v;
+  const adj = q.some(x => x.adj);
+  const half = mode === 'whole' && q.some(x => x.v % 1 === 0.5);
+  return { text: it.unit ? `${n} ${unitText(it.unit, max)}` : n, adj, half };
 }
+const qtyText = (it, f, baking) => qtyInfo(it, f, baking).text;
 function unitText(u, n) {
   if (u && typeof u === 'object') return tr(u);
   const e = UNITS[u]; if (!e) return u || '';
@@ -217,13 +227,17 @@ function renderRecipe(id) {
   const diff = { easy: ui('easy'), medium: ui('medium'), hard: ui('hard') }[r.difficulty];
   const t = r.time || {};
   const video = r.video?.url || (typeof r.video === 'string' ? r.video : '');
+  const baking = isBaking(r);
+  let anyAdj = false, anyHalf = false;
 
   const ingHtml = (r.ingredients || []).map((g, gi) => `
     ${g.group ? `<h3 class="grp"${tipFor(g.group)}>${esc(tr(g.group))}</h3>` : ''}
     <ul>${(g.items || []).map((it, ii) => {
       const key = `${gi}.${ii}`;
+      const qi = qtyInfo(it, f, baking);
+      anyAdj ||= qi.adj; anyHalf ||= qi.half && /egg|huevo|œuf|oeuf/i.test(JSON.stringify(it.name));
       return `<li class="it${used.has(key) ? ' done' : ''}" data-k="${key}" data-iid="${esc(it.id || '')}" tabindex="0"${tipFor(it.name)}>
-        <span class="q">${esc(qtyText(it, f))}</span><span class="n">${esc(tr(it.name))}${it.optional ? ` <span class="opt">(${esc(ui('optional'))})</span>` : ''}</span>
+        <span class="q">${qi.adj ? `<span class="adj" title="${esc(ui('adjMark'))}">≈</span>` : ''}${esc(qi.text)}</span><span class="n">${esc(tr(it.name))}${it.optional ? ` <span class="opt">(${esc(ui('optional'))})</span>` : ''}</span>
         ${it.note ? `<span class="note">${esc(tr(it.note))}</span>` : ''}</li>`;
     }).join('')}</ul>`).join('');
 
@@ -235,7 +249,7 @@ function renderRecipe(id) {
         ${s.critical ? `<div class="flag">${ICON_FLAG}${esc(ui('critical'))}</div>` : ''}
         ${s.title ? `<h3 style="font-size:20px;margin-bottom:4px">${esc(tr(s.title))}</h3>` : ''}
         <p>${esc(tr(s.text))}</p>
-        ${uses.length ? `<div class="uses">${uses.map(it => `<span class="use" data-iid="${esc(it.id)}"${tipFor(it.name)}>${esc(qtyText(it, f) ? qtyText(it, f) + ' · ' : '')}${esc(tr(it.name))}</span>`).join('')}</div>` : ''}
+        ${uses.length ? `<div class="uses">${uses.map(it => `<span class="use" data-iid="${esc(it.id)}"${tipFor(it.name)}>${esc(qtyText(it, f, baking) ? qtyText(it, f, baking) + ' · ' : '')}${esc(tr(it.name))}</span>`).join('')}</div>` : ''}
         ${s.image ? `<figure><img class="pic" data-ref="${esc(s.image)}" data-rid="${esc(r.id)}" alt="${esc(tr(s.imageCaption) || ui('step') + ' ' + (i + 1))}" loading="lazy">${s.imageCaption ? `<figcaption>${esc(tr(s.imageCaption))}</figcaption>` : ''}</figure>` : ''}
         ${s.timer || (video && s.videoTime != null) ? `<div class="s-act">
           ${s.timer ? `<button class="mini" data-timer="${i}">${ICON_TIMER}${esc(fmtTime(s.timer))}</button>` : ''}
@@ -245,42 +259,44 @@ function renderRecipe(id) {
   }).join('');
 
   const src = r.source || {};
+  const stepper = base ? `<span class="stepper"><button data-sv="-1" aria-label="−">−</button><span>${sv} ${esc(ui('servings'))}</span><button data-sv="1" aria-label="+">+</button></span>` : '';
   $('#view').innerHTML = `
-    <div class="r-head">
-      <a class="back" href="#">← ${esc(ui('library'))}</a>
-      <h1${tipFor(r.title)}>${esc(tr(r.title))}</h1>
-      ${r.summary ? `<p class="sum">${esc(tr(r.summary))}</p>` : ''}
-      <div class="facts">
-        ${base ? `<span class="stepper"><button data-sv="-1" aria-label="−">−</button><span>${sv} ${esc(ui('servings'))}</span><button data-sv="1" aria-label="+">+</button></span>` : ''}
-        ${t.prep ? `<span class="fact">${esc(ui('prep'))} <b>${esc(fmtTime(t.prep))}</b></span>` : ''}
-        ${t.cook ? `<span class="fact">${esc(ui('cook'))} <b>${esc(fmtTime(t.cook))}</b></span>` : ''}
-        ${t.total ? `<span class="fact">${esc(ui('total'))} <b>${esc(fmtTime(t.total))}</b></span>` : ''}
-        ${diff ? `<span class="badge">${esc(diff)}</span>` : ''}
-        ${video ? `<button class="btn red" id="watch">${ICON_PLAY}${esc(ui('watch'))}</button>` : ''}
-        ${src.url ? `<a class="btn ghost" href="${esc(safeUrl(src.url))}" target="_blank" rel="noopener">${esc(ui('source'))}${src.author ? ': ' + esc(src.author) : ''}</a>` : ''}
-        ${r._src === 'local' ? `<button class="btn ghost" id="rm">${esc(ui('remove'))}</button>` : ''}
-      </div>
-    </div>
-    <div class="tabs"><button data-tab="ing" aria-pressed="${S.tab === 'ing'}">${esc(ui('ingredients'))}</button><button data-tab="steps" aria-pressed="${S.tab === 'steps'}">${esc(ui('steps'))}</button></div>
+    <div class="rv">
+    <div class="tabs"><a class="back" href="#" aria-label="${esc(ui('library'))}">←</a><button data-tab="ing" aria-pressed="${S.tab === 'ing'}">${esc(ui('ingredients'))}</button><button data-tab="steps" aria-pressed="${S.tab === 'steps'}">${esc(ui('steps'))}</button></div>
     <div class="layout" data-show="${S.tab}">
-      <aside class="ing" aria-label="${esc(ui('ingredients'))}">
-        <h2>${esc(ui('ingredients'))}</h2>
+      <aside class="ing pane" aria-label="${esc(ui('ingredients'))}">
+        <div class="ing-top"><h2>${esc(ui('ingredients'))}</h2>${stepper}</div>
+        ${f !== 1 && (anyAdj || anyHalf) ? `<p class="scaled">${esc(ui('scaledNote'))}${anyHalf ? ' ' + esc(ui('halfEgg')) + '.' : ''}</p>` : ''}
         <p class="hint">${esc(ui('holdHint'))}</p>
         ${r.equipment ? `<p class="equip">${esc(tr(r.equipment))}</p>` : ''}
         ${ingHtml}
       </aside>
-      <article class="steps">
+      <article class="steps pane">
+        <div class="r-head">
+          <a class="back" href="#">← ${esc(ui('library'))}</a>
+          <h1${tipFor(r.title)}>${esc(tr(r.title))}</h1>
+          ${r.summary ? `<p class="sum">${esc(tr(r.summary))}</p>` : ''}
+          <div class="facts">
+            ${t.prep ? `<span class="fact">${esc(ui('prep'))} <b>${esc(fmtTime(t.prep))}</b></span>` : ''}
+            ${t.cook ? `<span class="fact">${esc(ui('cook'))} <b>${esc(fmtTime(t.cook))}</b></span>` : ''}
+            ${t.total ? `<span class="fact">${esc(ui('total'))} <b>${esc(fmtTime(t.total))}</b></span>` : ''}
+            ${diff ? `<span class="badge">${esc(diff)}</span>` : ''}
+            ${video ? `<button class="btn red" id="watch">${ICON_PLAY}${esc(ui('watch'))}</button>` : ''}
+            ${src.url ? `<a class="btn ghost" href="${esc(safeUrl(src.url))}" target="_blank" rel="noopener">${esc(ui('source'))}${src.author ? ': ' + esc(src.author) : ''}</a>` : ''}
+            ${r._src === 'local' ? `<button class="btn ghost" id="rm">${esc(ui('remove'))}</button>` : ''}
+          </div>
+        </div>
         <h2 style="margin-bottom:10px">${esc(ui('steps'))}</h2>
         <ol>${stepsHtml}</ol>
         ${r.notes ? `<div class="notes"><strong>${esc(ui('notes'))}</strong><p>${esc(tr(r.notes))}</p></div>` : ''}
         ${(r.tags || []).length ? `<div class="tagrow">${r.tags.map(x => `<span class="badge">${esc(tr(x))}</span>`).join('')}</div>` : ''}
       </article>
-    </div>`;
+    </div></div>`;
   hydrateImages($('#view'));
   if (S.wake) requestWake();
 
   const view = $('#view');
-  view.querySelector('.facts').addEventListener('click', e => {
+  view.querySelector('.ing-top').addEventListener('click', e => {
     const b = e.target.closest('[data-sv]');
     if (b) { S.servings[r.id] = Math.max(1, sv + Number(b.dataset.sv)); route(true); }
   });
@@ -481,8 +497,11 @@ async function sync(interactive = true) {
   if (!S.clientId) { toast(ui('errClientId')); location.hash = 'settings'; return; }
   S.syncing = true; markSync();
   try {
-    if (!drive.tokenValid()) await drive.signIn(S.clientId, interactive);
-    const { recipes: files, images } = await drive.scan();
+    if (!drive.tokenValid() || (interactive && drive.needsReauth())) await drive.signIn(S.clientId, interactive);
+    let { recipes: files, images } = await drive.scan();
+    // Sube las recetas importadas en este dispositivo que aún no están en Drive.
+    if (drive.canWrite()) for (const r of await recipesDb.all()) if (r._src === 'local' && r._pending) await uploadLocal(r).catch(e => console.warn('ChefE: no se pudo subir', r.id, e));
+    if (uploadedNow) { ({ recipes: files, images } = await drive.scan()); uploadedNow = 0; }
     S.images = images; await meta.set('images', images);
     const existing = new Map((await recipesDb.all()).filter(r => r._src === 'drive').map(r => [r._fileId, r]));
     const seen = new Set(); let bad = 0;
@@ -517,6 +536,37 @@ async function sync(interactive = true) {
     toast(m === 'nofolder' ? ui('errNoFolder') : m === 'clientId' ? ui('errClientId') : !navigator.onLine ? ui('offline') : ui('errAuth') + ` (${m})`);
   } finally { S.syncing = false; markSync(); }
 }
+let uploadedNow = 0;
+function cleanRecipe(r) { const o = {}; for (const [k, v] of Object.entries(r)) if (!k.startsWith('_')) o[k] = v; return o; }
+async function uploadLocal(r) {
+  const f = await drive.uploadRecipe(`${r.id}.json`, JSON.stringify(cleanRecipe(r), null, 2));
+  Object.assign(r, { _src: 'drive', _fileId: f.id, _modified: f.modifiedTime, _path: f.path });
+  delete r._pending;
+  await recipesDb.put(r); uploadedNow++;
+  return r;
+}
+// Guarda una receta importada (archivo o texto pegado) y la sube a Drive si se puede.
+async function saveImported(r) {
+  if (!r || typeof r !== 'object' || !r.title || !Array.isArray(r.steps) || !r.steps.length) throw new Error('invalid');
+  r.schema ||= 'chefe/1';
+  r.ingredients ||= [];
+  const baseId = slug(r.id || tr(r.title, 'es'));
+  const taken = new Set(S.recipes.filter(x => x._src !== 'local').map(x => x.id));
+  let id = baseId;
+  for (let n = 2; taken.has(id); n++) id = `${baseId}-${n}`;
+  r.id = id; r.created ||= new Date().toISOString().slice(0, 10);
+  r._src = 'local'; r._pending = prefs.get('driveLinked', false);
+  await recipesDb.put(r);
+  let up = false;
+  if (r._pending && navigator.onLine) {
+    try {
+      if (!drive.canWrite()) await drive.signIn(S.clientId, true);
+      await uploadLocal(r); up = true;
+    } catch (e) { console.warn('ChefE: subida pendiente', e); }
+  }
+  await loadRecipes();
+  return { r, up };
+}
 function markSync() {
   const b = $('#syncBtn');
   b.classList.toggle('spin', S.syncing);
@@ -530,7 +580,7 @@ async function renderSettings() {
   document.title = `${ui('settings')} · ChefE`;
   const last = await meta.get('lastSync').catch(() => null);
   const linked = prefs.get('driveLinked', false);
-  const themes = [['auto', 'themeAuto'], ['light', 'themeLight'], ['dark', 'themeDark'], ['eink', 'themeEink']];
+  const themes = [['auto', 'themeAuto'], ['light', 'themeLight'], ['dark', 'themeDark'], ['eink', 'themeEink'], ['einkbw', 'themeEinkBw']];
   const scales = [[0.9, 'A−'], [1, 'A'], [1.15, 'A+'], [1.3, 'A++']];
   $('#view').innerHTML = `<div class="wrap set">
     <a class="back" href="#">← ${esc(ui('library'))}</a>
@@ -542,11 +592,12 @@ async function renderSettings() {
     <section><h2>${esc(ui('drive'))}</h2>
       <p class="status">${linked ? `<b>${esc(ui('connected'))}</b>` : esc(ui('notConnected'))} · ${esc(ui('lastSync'))}: ${last ? esc(new Date(last).toLocaleString(LOCALE[S.lang])) : esc(ui('never'))}</p>
       <p class="help">${esc(ui('folderHelp'))}</p>
+      ${drive.needsReauth() ? `<p class="scaled">${esc(ui('reauth'))}</p>` : ''}
       <label for="cid" style="margin-top:14px">${esc(ui('clientId'))}</label>
       <input type="text" id="cid" value="${esc(S.clientId)}" placeholder="123456789-abc.apps.googleusercontent.com" autocomplete="off" spellcheck="false">
       <p class="help">${esc(ui('clientIdHelp'))}</p>
-      <div class="row"><button class="btn red" id="connect">${esc(linked ? ui('sync') : ui('connect'))}</button>${linked ? `<button class="btn ghost" id="disc">${esc(ui('disconnect'))}</button>` : ''}</div></section>
-    <section><h2>${esc(ui('import'))}</h2><div class="row"><button class="btn ghost" id="imp">${esc(ui('import'))}</button></div></section>
+      <div class="row"><button class="btn red" id="connect">${esc(drive.needsReauth() ? ui('reconnect') : linked ? ui('sync') : ui('connect'))}</button>${linked ? `<button class="btn ghost" id="disc">${esc(ui('disconnect'))}</button>` : ''}</div></section>
+    <section><h2>${esc(ui('addRecipe'))}</h2><div class="row"><a class="btn red" href="#add">${esc(ui('aiTitle'))}</a><button class="btn ghost" id="imp">${esc(ui('import'))}</button></div></section>
     <section class="links"><a href="https://github.com/jmeterovic-bit/ChefE/blob/main/docs/CONFIGURAR-GOOGLE-DRIVE.md" target="_blank" rel="noopener">${esc(ui('guide'))}</a><a href="https://github.com/jmeterovic-bit/ChefE/blob/main/docs/FORMATO-RECETAS.md" target="_blank" rel="noopener">${esc(ui('format'))}</a>
       <p class="help">ChefE ${VERSION}</p></section></div>`;
   const v = $('#view');
@@ -559,14 +610,45 @@ async function renderSettings() {
   $('#disc', v)?.addEventListener('click', () => { drive.signOut(); markSync(); renderSettings(); });
   $('#imp', v).addEventListener('click', () => $('#fileIn').click());
 }
+/* ---------- agregar receta con otra IA ---------- */
+function renderAdd() {
+  document.title = `${ui('addRecipe')} · ChefE`;
+  $('#view').innerHTML = `<div class="wrap set add-view">
+    <a class="back" href="#">← ${esc(ui('library'))}</a>
+    <h1>${esc(ui('aiTitle'))}</h1>
+    <p class="help big">${esc(ui('aiHelp'))}</p>
+    ${drive.needsReauth() ? `<p class="scaled">${esc(ui('reauth'))}</p>` : ''}
+    <div class="row"><button class="btn red" id="copyAi">${esc(ui('copyPrompt'))}</button></div>
+    <label for="paste" style="margin-top:22px">${esc(ui('pasteHere'))}</label>
+    <textarea id="paste" rows="10" spellcheck="false" placeholder="{ &quot;schema&quot;: &quot;chefe/1&quot;, … }"></textarea>
+    <div class="row"><button class="btn" id="doImport">${esc(ui('importPaste'))}</button><button class="btn ghost" id="imp2">${esc(ui('fileImport'))}</button></div>
+  </div>`;
+  $('#copyAi').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(AI_PROMPT); }
+    catch {
+      const ta = document.createElement('textarea'); ta.value = AI_PROMPT; document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); } catch {} ta.remove();
+    }
+    toast(ui('copied'));
+  });
+  $('#imp2').addEventListener('click', () => $('#fileIn').click());
+  $('#doImport').addEventListener('click', async () => {
+    let r;
+    try { r = parseRecipeText($('#paste').value); } catch { toast(ui('errJson')); return; }
+    try {
+      const { r: saved, up } = await saveImported(r);
+      toast(up ? ui('savedDrive') : prefs.get('driveLinked', false) ? ui('savedLocal') : ui('imported'));
+      location.hash = 'r/' + encodeURIComponent(saved.id);
+    } catch { toast(ui('errJson')); }
+  });
+}
 $('#fileIn').addEventListener('change', async e => {
   let n = 0;
   for (const file of e.target.files) {
     try {
-      const r = JSON.parse(await file.text());
-      if (!r.title || !Array.isArray(r.steps)) continue;
-      r.id = String(r.id || file.name.replace(/\.json$/i, '')); r._src = 'local';
-      await recipesDb.put(r); n++;
+      const r = parseRecipeText(await file.text());
+      r.id ||= file.name.replace(/\.json$/i, '');
+      await saveImported(r); n++;
     } catch {}
   }
   e.target.value = '';
