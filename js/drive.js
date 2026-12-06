@@ -14,7 +14,7 @@ const API = 'https://www.googleapis.com/drive/v3';
 const FOLDER = 'application/vnd.google-apps.folder';
 let tokenClient = null;
 let gisPromise = null;
-let rootId = null, recetasId = null;
+let rootId = null, recetasId = null, rootOwner = null;
 
 function loadGis() {
   if (window.google?.accounts?.oauth2) return Promise.resolve();
@@ -76,10 +76,10 @@ async function api(path, params = {}, asBlob = false) {
   return asBlob ? r.blob() : r.json();
 }
 
-async function list(q) {
+async function list(q, extra = '') {
   const out = []; let pageToken;
   do {
-    const p = { q, fields: 'nextPageToken,files(id,name,mimeType,modifiedTime)', pageSize: 1000, spaces: 'drive' };
+    const p = { q, fields: `nextPageToken,files(id,name,mimeType,modifiedTime${extra ? ',' + extra : ''})`, pageSize: 1000, spaces: 'drive' };
     if (pageToken) p.pageToken = pageToken;
     const r = await api('/files', p);
     out.push(...r.files); pageToken = r.nextPageToken;
@@ -92,9 +92,13 @@ const esc = s => s.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 async function findRoot() {
   if (rootId) return rootId;
   const mine = await list(`name='ChefE' and mimeType='${FOLDER}' and trashed=false and 'root' in parents`);
-  if (mine.length) return (rootId = mine[0].id);
-  const any = await list(`name='ChefE' and mimeType='${FOLDER}' and trashed=false`);
-  if (any.length) return (rootId = any[0].id);
+  if (mine.length) { rootOwner = null; return (rootId = mine[0].id); }
+  const any = await list(`name='ChefE' and mimeType='${FOLDER}' and trashed=false`, 'owners(emailAddress,me)');
+  if (any.length) {
+    const o = (any[0].owners || [])[0];
+    rootOwner = o && !o.me ? o.emailAddress : null; // carpeta compartida por otra persona
+    return (rootId = any[0].id);
+  }
   throw new Error('nofolder');
 }
 
@@ -104,9 +108,9 @@ export async function scan() {
   const root = await findRoot();
   const recipes = [], images = {};
   const queue = [{ id: root, path: '' }];
-  // Carpeta propia de la app (si alguna vez no pudo escribir dentro de ChefE/recetas).
-  const extra = await list(`name='${IMPORT_FOLDER}' and mimeType='${FOLDER}' and trashed=false and 'root' in parents`).catch(() => []);
-  for (const f of extra) queue.push({ id: f.id, path: IMPORT_FOLDER });
+  // Carpetas "ChefE importadas": la propia y las que otros usuarios de la app compartieron contigo.
+  const extra = await list(`name='${IMPORT_FOLDER}' and mimeType='${FOLDER}' and trashed=false`).catch(() => []);
+  for (const f of extra) if (f.id !== root) queue.push({ id: f.id, path: `${IMPORT_FOLDER}-${f.id.slice(0, 6)}` });
   while (queue.length) {
     const { id, path } = queue.shift();
     const files = await list(`'${esc(id)}' in parents and trashed=false`);
@@ -149,6 +153,14 @@ async function createFolder(name) {
   return (await r.json()).id;
 }
 
+async function shareWith(id, email) {
+  const r = await fetch(`${API}/files/${encodeURIComponent(id)}/permissions?sendNotificationEmail=false`, {
+    method: 'POST', body: JSON.stringify({ type: 'user', role: 'writer', emailAddress: email }),
+    headers: { Authorization: 'Bearer ' + tokenValid(), 'Content-Type': 'application/json' },
+  });
+  if (!r.ok) throw new Error('drive ' + r.status);
+}
+
 // Sube una receta nueva. Intenta ChefE/recetas; si Google no deja escribir ahí con el permiso
 // limitado drive.file, la deja en la carpeta "ChefE importadas" (creada por la app), que también se sincroniza.
 export async function uploadRecipe(name, text) {
@@ -167,5 +179,7 @@ export async function uploadRecipe(name, text) {
   let fid = prefs.get('importFolder', null);
   if (fid) { try { return { ...(await createJson(name, text, fid)), path: `${IMPORT_FOLDER}/${name}` }; } catch (e) { if (e.status !== 404) throw e; } }
   fid = await createFolder(IMPORT_FOLDER); prefs.set('importFolder', fid);
+  // Si la carpeta ChefE es de otra persona, se le comparte para que también vea estas recetas.
+  if (rootOwner) await shareWith(fid, rootOwner).catch(e => console.warn('ChefE: no se pudo compartir', e));
   return { ...(await createJson(name, text, fid)), path: `${IMPORT_FOLDER}/${name}` };
 }

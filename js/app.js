@@ -5,7 +5,7 @@ import * as drive from './drive.js';
 import { scaleMode, scaleValue, isBaking } from './scale.js';
 import { AI_PROMPT, parseRecipeText, slug } from './aiprompt.js';
 
-const VERSION = '1.1.0';
+const VERSION = '1.1.1';
 // ID de cliente OAuth público del proyecto ChefE en Google Cloud (no es un secreto).
 const DEFAULT_CLIENT_ID = '759583566915-03k1do31b1fg141ldau1s6drtfodc652.apps.googleusercontent.com';
 const $ = (s, r = document) => r.querySelector(s);
