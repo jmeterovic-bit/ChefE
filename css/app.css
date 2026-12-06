@@ -116,6 +116,7 @@ body.in-recipe{overflow:hidden;height:100dvh}
 .steps{height:100%;padding:6px 6px 140px 0}
 .ing-top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
 .ing-top h2{margin:0}
+.steppers{display:flex;flex-wrap:wrap;gap:6px}
 .adj{color:var(--accent);margin-right:3px;font-weight:800;cursor:help}
 .scaled{font-size:13.5px;line-height:1.4;margin:0 0 10px;padding:8px 10px;border-radius:10px;border:2px solid var(--accent);background:var(--bg)}
 :root[data-theme^=eink] .ing{border:2px solid #000}

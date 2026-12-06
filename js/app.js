@@ -5,7 +5,7 @@ import * as drive from './drive.js';
 import { scaleMode, scaleValue, isBaking } from './scale.js';
 import { AI_PROMPT, parseRecipeText, slug } from './aiprompt.js';
 
-const VERSION = '1.1.1';
+const VERSION = '1.2.0';
 // ID de cliente OAuth público del proyecto ChefE en Google Cloud (no es un secreto).
 const DEFAULT_CLIENT_ID = '759583566915-03k1do31b1fg141ldau1s6drtfodc652.apps.googleusercontent.com';
 const $ = (s, r = document) => r.querySelector(s);
@@ -259,7 +259,9 @@ function renderRecipe(id) {
   }).join('');
 
   const src = r.source || {};
-  const stepper = base ? `<span class="stepper"><button data-sv="-1" aria-label="−">−</button><span>${sv} ${esc(ui('servings'))}</span><button data-sv="1" aria-label="+">+</button></span>` : '';
+  const mult = Math.abs(f * 2 - Math.round(f * 2)) < 0.001 ? fmtNum(f, 'x') : (Math.round(f * 10) / 10).toLocaleString(LOCALE[S.lang]);
+  const stepper = base ? `<div class="steppers"><span class="stepper"><button data-sv="-1" aria-label="−">−</button><span>${esc(fmtNum(sv, 'x'))} ${esc(ui('servings'))}</span><button data-sv="1" aria-label="+">+</button></span>
+    <span class="stepper"><button data-rx="-1" aria-label="−½">−</button><span>× ${esc(mult)} ${esc(ui(f > 1 ? 'recipes' : 'recipe'))}</span><button data-rx="1" aria-label="+½">+</button></span></div>` : '';
   $('#view').innerHTML = `
     <div class="rv">
     <div class="tabs"><a class="back" href="#" aria-label="${esc(ui('library'))}">←</a><button data-tab="ing" aria-pressed="${S.tab === 'ing'}">${esc(ui('ingredients'))}</button><button data-tab="steps" aria-pressed="${S.tab === 'steps'}">${esc(ui('steps'))}</button></div>
@@ -297,8 +299,19 @@ function renderRecipe(id) {
 
   const view = $('#view');
   view.querySelector('.ing-top').addEventListener('click', e => {
-    const b = e.target.closest('[data-sv]');
-    if (b) { S.servings[r.id] = Math.max(1, sv + Number(b.dataset.sv)); route(true); }
+    const b = e.target.closest('[data-sv],[data-rx]');
+    if (!b) return;
+    if (b.dataset.sv) {
+      // ±1 porción; si venía de media receta con decimales, redondea primero.
+      const d = Number(b.dataset.sv), w = Number.isInteger(sv) ? sv + d : (d > 0 ? Math.ceil(sv) : Math.floor(sv));
+      S.servings[r.id] = Math.max(1, w);
+    } else {
+      // ±½ receta, alineado a medias recetas.
+      const m = f * 2, d = Number(b.dataset.rx);
+      const nm = Number.isInteger(Math.round(m * 1000) / 1000) ? m + d : (d > 0 ? Math.ceil(m) : Math.floor(m));
+      S.servings[r.id] = base * Math.max(1, nm) / 2;
+    }
+    route(true);
   });
   $('#watch')?.addEventListener('click', () => openPip(video, tr(r.title), r.video?.start || 0));
   $('#rm')?.addEventListener('click', async () => { await recipesDb.del(r.id); await loadRecipes(); location.hash = ''; });
