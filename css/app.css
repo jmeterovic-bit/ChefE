@@ -233,3 +233,55 @@ figcaption{font-size:14px;color:var(--muted);margin-top:6px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 #installBtn{white-space:nowrap}
 @media (max-width:460px){#installBtn{font-size:12px;padding:0 4px}}
+
+/* Agregar receta */
+.add-view section h2{margin-bottom:6px}
+.prompt{white-space:pre-wrap;font:13px/1.45 ui-monospace,Consolas,monospace;max-height:320px;overflow:auto;padding:12px;border:1.5px solid var(--line);border-radius:10px;background:var(--paper);margin:12px 0 0}
+
+/* Editor de recetas */
+.ed{max-width:880px;padding-bottom:140px}
+.ed .f{display:block;margin:10px 0 0;font-weight:600}
+.ed .f>span{display:block;font-size:14px;margin-bottom:4px}
+.ed .f small{font-weight:400;color:var(--muted)}
+.ed input[type=text],.ed textarea,.ed select{width:100%;min-height:46px;padding:8px 12px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg);font-size:16px}
+.ed textarea{font:16px/1.45 var(--body);resize:vertical}
+.ed select{padding:0 8px}
+.ed input::placeholder,.ed textarea::placeholder{color:var(--muted);opacity:.75}
+.ed .bad{border-color:var(--accent)!important;background:var(--crit)}
+.ed .miss{font-style:normal;font-weight:700;font-size:12px;color:var(--accent)}
+.ed-lang{position:sticky;top:calc(var(--top) + env(safe-area-inset-top));z-index:5;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 0;background:var(--bg)}
+.ed-lang>span{font-weight:700;font-size:15px}
+.ed-lang .dot{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:var(--accent);color:var(--accent-ink);font-size:12px;font-weight:800;margin-left:4px}
+.ed-grid{display:flex;flex-wrap:wrap;gap:0 12px}
+.ed-grid .f.sm{flex:1 1 120px}
+.ed-grid .f.grow,.ed-step-opts .f.grow{flex:3 1 220px}
+.ed-group{padding:10px 0 4px;border-top:1px dashed var(--line);margin-top:8px}
+.ed-group:first-of-type{border-top:0}
+.ed-group-h{display:flex;align-items:end;gap:8px}
+.ed-group-h .f{flex:1}
+.ed-ing{display:grid;grid-template-columns:5.5em 8.5em minmax(0,1fr) auto;gap:6px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
+.ed-ing .ed-more{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,14em);gap:6px 10px;align-items:center;padding:4px 0 6px}
+.ed-ing .ed-more[hidden]{display:none}
+.ed-tools{display:flex;gap:2px}
+.ed-tools .mini{min-height:38px;min-width:38px;padding:0;justify-content:center;border-color:var(--line);font-size:16px}
+.ed-steps{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.ed-step{padding:12px;border:1.5px solid var(--line);border-radius:14px}
+.ed-step-h{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.ed-uses{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px}
+.ed-uses>span{font-size:14px;font-weight:700;color:var(--muted)}
+.ed-uses .chip{min-height:34px;font-size:14px}
+.ed-step-opts{display:flex;flex-wrap:wrap;gap:0 12px;align-items:end}
+.ed-step-opts .check{margin-top:10px}
+.ed-step-opts .f.sm{flex:1 1 130px}
+.ed-json{margin-top:14px}
+.ed-json summary{cursor:pointer;font-weight:700;min-height:40px;display:flex;align-items:center}
+.ed-json textarea{font:14px/1.4 ui-monospace,Consolas,monospace;min-height:200px}
+.ed-bar{position:fixed;left:0;right:0;bottom:0;z-index:30;display:flex;justify-content:flex-end;gap:10px;padding:10px max(4vw,14px) calc(10px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--line)}
+@media (max-width:620px){
+  .ed-ing{grid-template-columns:4.6em minmax(0,1fr) auto}
+  .ed-ing .nm{grid-column:1/-1;grid-row:2}
+  .ed-ing .ed-more{grid-template-columns:minmax(0,1fr)}
+  .ed-bar .btn{flex:1;justify-content:center}
+}
+:root[data-theme^=eink] .ed input[type=text],:root[data-theme^=eink] .ed textarea,:root[data-theme^=eink] .ed select,:root[data-theme^=eink] .ed-step,:root[data-theme^=eink] .prompt{border:2px solid #000}
+:root[data-theme^=eink] .ed-bar{border-top:2px solid #000}

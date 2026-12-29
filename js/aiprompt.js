@@ -46,6 +46,21 @@ EJEMPLO MÍNIMO
 RECETA:
 `;
 
+// Instrucciones para que otra IA modifique o complete (traducciones, cantidades…) una receta que ya existe.
+export function editPrompt(json) {
+  return AI_PROMPT.replace(/\nRECETA:\n$/, '') + `
+TAREA
+Te doy una receta que ya está en formato chefe/1. Devuélvela completa en el mismo formato, conservando el mismo "id" y las claves "id" de los ingredientes.
+Completa los textos que falten en alguno de los tres idiomas (es, fr, en) y corrige errores evidentes. Además aplica estos cambios (si no hay ninguno, solo completa y corrige):
+- 
+
+RECETA ACTUAL:
+\`\`\`json
+${json}
+\`\`\`
+`;
+}
+
 // Extrae el objeto JSON de lo que devuelva la IA (con o sin bloque de código, con texto alrededor).
 export function parseRecipeText(txt) {
   let s = String(txt || '').trim();

@@ -9,7 +9,8 @@ instalable (PWA) publicada con GitHub Pages:
 - Cambio de idioma francés / español / inglés. Al pasar el cursor o mantener pulsado un ingrediente aparece su nombre en los otros dos idiomas.
 - Recetas sincronizadas desde la carpeta `ChefE` de Google Drive, también disponibles sin conexión.
 - Imágenes en los pasos clave, temporizadores por paso, escalado inteligente de porciones (huevos redondeados; levadura, polvo de hornear y especias crecen menos) y pantalla siempre encendida.
-- **+ Agregar receta**: copia instrucciones para pegar en cualquier IA, pega su respuesta JSON y ChefE la guarda y la sube a Drive.
+- **Editar** cualquier receta (botón *Editar* en la receta) y **escribir recetas nuevas a mano**: ingredientes, pasos, temporizadores, video y etiquetas, en el idioma que elijas, con aviso de los textos que faltan traducir. Los cambios se guardan en el dispositivo y se suben a Drive.
+- **+ Agregar receta**: a mano, con otra IA (botón *Copiar instrucciones para la IA*, pegas su respuesta JSON y ChefE la guarda y la sube a Drive) o importando archivos `.json`. Desde el editor también se puede copiar un prompt con la receta actual para que otra IA la modifique o complete las traducciones.
 - Videos de YouTube, Vimeo, TikTok, Instagram, etc. en una ventana flotante (picture-in-picture) dentro de la app.
 - Temas claro, oscuro, **E-ink color** (para Boox Kaleido: colores planos y saturados, sin animaciones) y E-ink blanco y negro, y tamaño de texto ajustable.
 
@@ -39,6 +40,8 @@ python3 -m http.server 8000   # y abrir http://localhost:8000
 |---|---|
 | `index.html`, `css/app.css` | Interfaz y temas |
 | `js/app.js` | Vistas, popups de idiomas, video flotante, temporizadores |
+| `js/editor.js` | Editor de recetas (editar y crear a mano) |
+| `js/aiprompt.js` | Prompt para otra IA y lectura de su respuesta |
 | `js/drive.js` | Inicio de sesión de Google y lectura de la carpeta ChefE |
 | `js/store.js` | Guardado local (IndexedDB y caché de imágenes) |
 | `js/i18n.js` | Textos de la interfaz y unidades en FR/ES/EN |
