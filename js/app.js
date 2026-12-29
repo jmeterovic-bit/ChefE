@@ -4,8 +4,9 @@ import { recipesDb, meta, cachedImage, storeImage, prefs } from './store.js';
 import * as drive from './drive.js';
 import { scaleMode, scaleValue, isBaking } from './scale.js';
 import { AI_PROMPT, parseRecipeText, slug } from './aiprompt.js';
+import { openEditor } from './editor.js';
 
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 // ID de cliente OAuth público del proyecto ChefE en Google Cloud (no es un secreto).
 const DEFAULT_CLIENT_ID = '759583566915-03k1do31b1fg141ldau1s6drtfodc652.apps.googleusercontent.com';
 const $ = (s, r = document) => r.querySelector(s);
@@ -81,14 +82,22 @@ $('#langs').addEventListener('click', e => {
 });
 
 /* ---------- rutas ---------- */
-let lastView = '';
+let lastView = '', editor = null;
 function route(keepScroll) {
   const h = decodeURIComponent(location.hash.slice(1));
+  if (editor && h !== lastView) {
+    // Salir del editor con cambios sin guardar: se pide confirmación.
+    if (editor.isDirty() && !confirm(ui('edLeave'))) { history.replaceState(null, '', '#' + lastView); return; }
+    editor.close(); editor = null;
+  }
+  if (editor) return; // mismo editor abierto (p. ej. tras sincronizar): no se redibuja para no perder lo escrito
   const y = window.scrollY;
   const panes = [...document.querySelectorAll('#view .pane')].map(x => x.scrollTop);
   document.body.classList.toggle('in-recipe', h.startsWith('r/'));
   if (h === 'settings') renderSettings();
   else if (h === 'add') renderAdd();
+  else if (h === 'new') renderEditor(null);
+  else if (h.startsWith('edit/')) renderEditor(h.slice(5));
   else if (h.startsWith('r/')) renderRecipe(h.slice(2));
   else renderLibrary();
   if (keepScroll === true && lastView === h) { window.scrollTo(0, y); document.querySelectorAll('#view .pane').forEach((x, i) => { x.scrollTop = panes[i] || 0; }); }
@@ -150,7 +159,7 @@ async function imageUrl(r, ref) {
   if (/^(https?:|data:|blob:)/i.test(ref)) return ref;
   if (r._src === 'sample') return 'samples/img/' + ref;
   const id = S.images[ref] || S.images['imagenes/' + ref];
-  if (!id) return null;
+  if (!id) return r.id === S.sample?.id ? 'samples/img/' + ref : null; // copia editada de la receta de ejemplo
   if (blobUrls.has(id)) return blobUrls.get(id);
   let blob = await cachedImage(id);
   if (!blob && drive.tokenValid()) {
@@ -285,6 +294,7 @@ function renderRecipe(id) {
             ${diff ? `<span class="badge">${esc(diff)}</span>` : ''}
             ${video ? `<button class="btn red" id="watch">${ICON_PLAY}${esc(ui('watch'))}</button>` : ''}
             ${src.url ? `<a class="btn ghost" href="${esc(safeUrl(src.url))}" target="_blank" rel="noopener">${esc(ui('source'))}${src.author ? ': ' + esc(src.author) : ''}</a>` : ''}
+            <a class="btn ghost" href="#edit/${encodeURIComponent(r.id)}">${esc(ui('edit'))}</a>
             ${r._src === 'local' ? `<button class="btn ghost" id="rm">${esc(ui('remove'))}</button>` : ''}
           </div>
         </div>
@@ -538,22 +548,45 @@ async function sync(interactive = true) {
     if (drive.canWrite()) for (const r of await recipesDb.all()) if (r._src === 'local' && r._pending) await uploadLocal(r).catch(e => console.warn('ChefE: no se pudo subir', r.id, e));
     if (uploadedNow) { ({ recipes: files, images } = await drive.scan()); uploadedNow = 0; }
     S.images = images; await meta.set('images', images);
-    const existing = new Map((await recipesDb.all()).filter(r => r._src === 'drive').map(r => [r._fileId, r]));
-    const seen = new Set(); let bad = 0;
+    // Índice archivo de Drive -> id de receta. Si dos archivos tienen la misma receta (p. ej. una edición
+    // que no pudo reemplazar el original), se muestra la más reciente.
+    const index = (await meta.get('driveIndex').catch(() => null)) || {};
+    const dbAll = await recipesDb.all();
+    const byId = new Map(dbAll.map(r => [r.id, r]));
+    const fresh = new Map();
     for (const f of files) {
-      seen.add(f.id);
-      const old = existing.get(f.id);
-      if (old && old._modified === f.modifiedTime) continue;
+      if (index[f.id]?.modified === f.modifiedTime) continue;
+      const old = dbAll.find(r => r._src === 'drive' && r._fileId === f.id && r._modified === f.modifiedTime);
+      if (old) { index[f.id] = { modified: f.modifiedTime, id: old.id }; continue; }
       try {
         const r = JSON.parse(await (await drive.download(f.id)).text());
-        if (!r.title || !Array.isArray(r.steps)) { bad++; continue; }
+        if (!r.title || !Array.isArray(r.steps)) throw new Error('invalid');
         r.id = String(r.id || f.name.replace(/\.json$/i, ''));
         Object.assign(r, { _src: 'drive', _fileId: f.id, _modified: f.modifiedTime, _path: f.path });
-        if (old && old.id !== r.id) await recipesDb.del(old.id);
-        await recipesDb.put(r);
-      } catch (e) { bad++; console.warn('ChefE: receta no válida', f.path, e); }
+        fresh.set(f.id, r); index[f.id] = { modified: f.modifiedTime, id: r.id };
+      } catch (e) { index[f.id] = { modified: f.modifiedTime, bad: true }; console.warn('ChefE: receta no válida', f.path, e); }
     }
-    for (const [fid, r] of existing) if (!seen.has(fid)) await recipesDb.del(r.id);
+    const seen = new Set(files.map(f => f.id));
+    for (const k of Object.keys(index)) if (!seen.has(k)) delete index[k];
+    const bad = files.filter(f => index[f.id]?.bad).length;
+    const win = new Map();
+    for (const f of files) {
+      const ix = index[f.id]; if (!ix || ix.bad) continue;
+      const w = win.get(ix.id); if (!w || f.modifiedTime > w.modifiedTime) win.set(ix.id, f);
+    }
+    for (const [rid, f] of win) {
+      const cur = byId.get(rid);
+      if (cur?._src === 'local') continue; // edición hecha en este dispositivo que aún no se subió
+      if (cur?._fileId === f.id && cur._modified === f.modifiedTime) continue;
+      let r = fresh.get(f.id);
+      if (!r) {
+        try { r = JSON.parse(await (await drive.download(f.id)).text()); r.id = rid; Object.assign(r, { _src: 'drive', _fileId: f.id, _modified: f.modifiedTime, _path: f.path }); }
+        catch { continue; }
+      }
+      await recipesDb.put(r);
+    }
+    for (const r of dbAll) if (r._src === 'drive' && !win.has(r.id)) await recipesDb.del(r.id);
+    await meta.set('driveIndex', index);
     // Descarga las imágenes para tenerlas sin conexión.
     for (const r of await recipesDb.all()) {
       if (r._src !== 'drive') continue;
@@ -574,7 +607,15 @@ async function sync(interactive = true) {
 let uploadedNow = 0;
 function cleanRecipe(r) { const o = {}; for (const [k, v] of Object.entries(r)) if (!k.startsWith('_')) o[k] = v; return o; }
 async function uploadLocal(r) {
-  const f = await drive.uploadRecipe(`${r.id}.json`, JSON.stringify(cleanRecipe(r), null, 2));
+  const text = JSON.stringify(cleanRecipe(r), null, 2);
+  let f = null;
+  // Receta editada que ya estaba en Drive: se reemplaza el mismo archivo. Si Google no lo permite
+  // (archivo creado fuera de ChefE), se sube una copia nueva y, al sincronizar, gana la más reciente.
+  if (r._fileId) {
+    try { f = { ...(await drive.updateRecipe(r._fileId, text)), path: r._path }; }
+    catch (e) { if (e.status !== 403 && e.status !== 404) throw e; }
+  }
+  f ||= await drive.uploadRecipe(`${r.id}.json`, text);
   Object.assign(r, { _src: 'drive', _fileId: f.id, _modified: f.modifiedTime, _path: f.path });
   delete r._pending;
   await recipesDb.put(r); uploadedNow++;
@@ -590,6 +631,27 @@ async function saveImported(r) {
   let id = baseId;
   for (let n = 2; taken.has(id); n++) id = `${baseId}-${n}`;
   r.id = id; r.created ||= new Date().toISOString().slice(0, 10);
+  r._src = 'local'; r._pending = prefs.get('driveLinked', false);
+  await recipesDb.put(r);
+  let up = false;
+  if (r._pending && navigator.onLine) {
+    try {
+      if (!drive.canWrite()) await drive.signIn(S.clientId, true);
+      await uploadLocal(r); up = true;
+    } catch (e) { console.warn('ChefE: subida pendiente', e); }
+  }
+  await loadRecipes();
+  return { r, up };
+}
+// Guarda una receta escrita o editada en el editor y la sube a Drive si está conectado.
+async function saveEdited(r, isNew, orig) {
+  if (isNew || !r.id) {
+    const baseId = slug(r.id || tr(r.title, 'es') || tr(r.title));
+    const taken = new Set(S.recipes.map(x => x.id));
+    let id = baseId; for (let n = 2; taken.has(id); n++) id = `${baseId}-${n}`;
+    r.id = id; r.created ||= new Date().toISOString().slice(0, 10);
+  }
+  if (orig?._src === 'drive' || orig?._fileId) Object.assign(r, { _fileId: orig._fileId, _path: orig._path });
   r._src = 'local'; r._pending = prefs.get('driveLinked', false);
   await recipesDb.put(r);
   let up = false;
@@ -645,27 +707,36 @@ async function renderSettings() {
   $('#disc', v)?.addEventListener('click', () => { drive.signOut(); markSync(); renderSettings(); });
   $('#imp', v).addEventListener('click', () => $('#fileIn').click());
 }
-/* ---------- agregar receta con otra IA ---------- */
+/* ---------- agregar receta: a mano, con otra IA o importando ---------- */
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); }
+  catch {
+    const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); } catch {} ta.remove();
+  }
+}
 function renderAdd() {
   document.title = `${ui('addRecipe')} · ChefE`;
   $('#view').innerHTML = `<div class="wrap set add-view">
     <a class="back" href="#">← ${esc(ui('library'))}</a>
-    <h1>${esc(ui('aiTitle'))}</h1>
-    <p class="help big">${esc(ui('aiHelp'))}</p>
+    <h1>${esc(ui('addRecipe'))}</h1>
     ${drive.needsReauth() ? `<p class="scaled">${esc(ui('reauth'))}</p>` : ''}
-    <div class="row"><button class="btn red" id="copyAi">${esc(ui('copyPrompt'))}</button></div>
-    <label for="paste" style="margin-top:22px">${esc(ui('pasteHere'))}</label>
-    <textarea id="paste" rows="10" spellcheck="false" placeholder="{ &quot;schema&quot;: &quot;chefe/1&quot;, … }"></textarea>
-    <div class="row"><button class="btn" id="doImport">${esc(ui('importPaste'))}</button><button class="btn ghost" id="imp2">${esc(ui('fileImport'))}</button></div>
+    <section><h2>${esc(ui('manualTitle'))}</h2>
+      <p class="help big">${esc(ui('manualHelp'))}</p>
+      <div class="row"><a class="btn red" href="#new">${esc(ui('manualBtn'))}</a></div></section>
+    <section><h2>${esc(ui('aiTitle'))}</h2>
+      <p class="help big">${esc(ui('aiHelp'))}</p>
+      <div class="row"><button class="btn red" id="copyAi">${esc(ui('copyPrompt'))}</button><button class="btn ghost" id="showAi" aria-expanded="false">${esc(ui('showPrompt'))}</button></div>
+      <pre class="prompt" id="promptBox" hidden>${esc(AI_PROMPT)}</pre>
+      <label for="paste" style="margin-top:22px">${esc(ui('pasteHere'))}</label>
+      <textarea id="paste" rows="10" spellcheck="false" placeholder="{ &quot;schema&quot;: &quot;chefe/1&quot;, … }"></textarea>
+      <div class="row"><button class="btn" id="doImport">${esc(ui('importPaste'))}</button><button class="btn ghost" id="reviewImport">${esc(ui('reviewImport'))}</button></div></section>
+    <section><h2>${esc(ui('import'))}</h2>
+      <p class="help big">${esc(ui('fileHelp'))}</p>
+      <div class="row"><button class="btn ghost" id="imp2">${esc(ui('fileBtn'))}</button></div></section>
   </div>`;
-  $('#copyAi').addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(AI_PROMPT); }
-    catch {
-      const ta = document.createElement('textarea'); ta.value = AI_PROMPT; document.body.appendChild(ta); ta.select();
-      try { document.execCommand('copy'); } catch {} ta.remove();
-    }
-    toast(ui('copied'));
-  });
+  $('#copyAi').addEventListener('click', async () => { await copyText(AI_PROMPT); toast(ui('copied')); });
+  $('#showAi').addEventListener('click', e => { const box = $('#promptBox'); box.hidden = !box.hidden; e.currentTarget.setAttribute('aria-expanded', String(!box.hidden)); });
   $('#imp2').addEventListener('click', () => $('#fileIn').click());
   $('#doImport').addEventListener('click', async () => {
     let r;
@@ -675,6 +746,31 @@ function renderAdd() {
       toast(up ? ui('savedDrive') : prefs.get('driveLinked', false) ? ui('savedLocal') : ui('imported'));
       location.hash = 'r/' + encodeURIComponent(saved.id);
     } catch { toast(ui('errJson')); }
+  });
+  // Revisar en el editor antes de guardar.
+  $('#reviewImport').addEventListener('click', () => {
+    let r;
+    try { r = parseRecipeText($('#paste').value); } catch { toast(ui('errJson')); return; }
+    if (!r?.title) { toast(ui('errJson')); return; }
+    delete r.id; pendingDraft = r; location.hash = 'new';
+  });
+}
+let pendingDraft = null;
+function renderEditor(id) {
+  const orig = id ? findRecipe(id) : null;
+  if (id && !orig) { location.hash = ''; return; }
+  const draft = !id && pendingDraft; pendingDraft = null;
+  document.title = `${ui(id ? 'edit' : 'addRecipe')} · ChefE`;
+  editor = openEditor($('#view'), orig || draft || null, {
+    lang: S.lang, toast, copy: copyText, isNew: !orig,
+    cancel: () => { editor?.close(); editor = null; location.hash = id ? 'r/' + encodeURIComponent(id) : 'add'; },
+    async save(r, isNew) {
+      if (!isNew && orig) r.id = orig.id;
+      const { r: saved, up } = await saveEdited(r, isNew || !orig, orig);
+      editor?.close(); editor = null;
+      toast(up ? ui('savedDrive') : prefs.get('driveLinked', false) ? ui('savedLocal') : ui('edSaved'));
+      location.hash = 'r/' + encodeURIComponent(saved.id);
+    },
   });
 }
 $('#fileIn').addEventListener('change', async e => {

@@ -144,6 +144,19 @@ async function createJson(name, text, parent) {
   return r.json();
 }
 
+// Reemplaza el contenido de una receta que ya está en Drive. Con el permiso drive.file solo funciona
+// con archivos que creó ChefE; para los demás Google responde 403 y la app sube una copia nueva.
+export async function updateRecipe(fileId, text) {
+  if (!canWrite()) throw new Error('scope');
+  const r = await fetch(`${UPLOAD}/${encodeURIComponent(fileId)}?uploadType=media&fields=id,name,modifiedTime`, {
+    method: 'PATCH', body: text,
+    headers: { Authorization: 'Bearer ' + tokenValid(), 'Content-Type': 'application/json; charset=UTF-8' },
+  });
+  if (r.status === 401) { prefs.set('token', null); throw new Error('auth'); }
+  if (!r.ok) { const e = new Error('drive ' + r.status); e.status = r.status; throw e; }
+  return r.json();
+}
+
 async function createFolder(name) {
   const r = await fetch(`${API}/files?fields=id`, {
     method: 'POST', body: JSON.stringify({ name, mimeType: FOLDER }),
